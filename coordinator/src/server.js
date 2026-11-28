@@ -1,0 +1,277 @@
+import fs from "fs";
+import path from "path";
+import { fileURLToPath } from "url";
+import express from "express";
+import cors from "cors";
+import dotenv from "dotenv";
+import { ethers } from "ethers";
+import { hashText } from "@vericompute/shared/hash";
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const ROOT_DIR = path.resolve(__dirname, "../..");
+
+dotenv.config({ path: path.join(ROOT_DIR, ".env") });
+
+const LOCAL_MODE = process.argv.includes("--local");
+const PORT = LOCAL_MODE ? 8788 : Number(process.env.PORT || 8787);
+const RPC_URL = LOCAL_MODE
+  ? "http://127.0.0.1:8545"
+  : process.env.FUJI_RPC_URL || "https://api.avax-test.network/ext/bc/C/rpc";
+const DATA_FILE = process.env.DATA_FILE
+  ? path.resolve(process.env.DATA_FILE)
+  : path.join(__dirname, LOCAL_MODE ? "../data.local.json" : "../data.json");
+fs.mkdirSync(path.dirname(DATA_FILE), { recursive: true });
+const DEPLOYMENT_FILE = LOCAL_MODE
+  ? path.join(ROOT_DIR, "shared/deployments/local.json")
+  : process.env.DEPLOYMENT_FILE || path.join(ROOT_DIR, "shared/deployments/fuji.json");
+const REGISTRY_ABI_FILE = path.join(ROOT_DIR, "shared/abi/NodeRegistry.json");
+const MARKET_ABI_FILE = path.join(ROOT_DIR, "shared/abi/JobMarket.json");
+
+// In-memory store backed by data.json
+// prompts: Map<string(jobId), string>
+// results: Map<string(jobId), Record<string(lowercase node address), { node: string, text: string, hash: string }>>
+const prompts = new Map();
+const results = new Map();
+
+function loadData() {
+  try {
+    if (!fs.existsSync(DATA_FILE)) return;
+    const raw = JSON.parse(fs.readFileSync(DATA_FILE, "utf8"));
+    if (raw.prompts && typeof raw.prompts === "object") {
+      for (const [k, v] of Object.entries(raw.prompts)) {
+        prompts.set(String(k), v);
+      }
+    }
+    if (raw.results && typeof raw.results === "object") {
+      for (const [k, v] of Object.entries(raw.results)) {
+        results.set(String(k), v);
+      }
+    }
+    console.log(`[store] Loaded ${prompts.size} prompts and ${results.size} job result sets from data.json`);
+  } catch (err) {
+    console.error("[store] Failed to load data.json:", err.message);
+  }
+}
+
+function saveData() {
+  const payload = {
+    prompts: Object.fromEntries(prompts.entries()),
+    results: Object.fromEntries(results.entries())
+  };
+  fs.writeFileSync(DATA_FILE, JSON.stringify(payload, null, 2));
+}
+
+function loadContracts(provider) {
+  if (!fs.existsSync(DEPLOYMENT_FILE)) {
+    throw new Error(`Deployment file not found: ${DEPLOYMENT_FILE}`);
+  }
+  if (!fs.existsSync(REGISTRY_ABI_FILE) || !fs.existsSync(MARKET_ABI_FILE)) {
+    throw new Error("Contract ABIs not found in shared/abi/");
+  }
+  const deployment = JSON.parse(fs.readFileSync(DEPLOYMENT_FILE, "utf8"));
+  const registryAbi = JSON.parse(fs.readFileSync(REGISTRY_ABI_FILE, "utf8"));
+  const marketAbi = JSON.parse(fs.readFileSync(MARKET_ABI_FILE, "utf8"));
+
+  const registry = new ethers.Contract(deployment.nodeRegistry, registryAbi, provider);
+  const market = new ethers.Contract(deployment.jobMarket, marketAbi, provider);
+  return { deployment, registry, market };
+}
+
+loadData();
+
+const provider = new ethers.JsonRpcProvider(RPC_URL);
+const app = express();
+
+app.use(cors());
+app.use(express.json({ limit: "1mb" }));
+
+app.use((req, res, next) => {
+  const start = Date.now();
+  res.on("finish", () => {
+    const ms = Date.now() - start;
+    console.log(`[${new Date().toISOString()}] ${req.method} ${req.originalUrl} -> ${res.statusCode} (${ms}ms)`);
+  });
+  next();
+});
+
+app.get("/health", async (_req, res) => {
+  try {
+    const [network, blockNumber] = await Promise.all([
+      provider.getNetwork(),
+      provider.getBlockNumber()
+    ]);
+    res.json({
+      ok: true,
+      chainId: Number(network.chainId),
+      blockNumber
+    });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+app.post("/jobs/:id/prompt", async (req, res) => {
+  try {
+    const jobId = req.params.id;
+    const { prompt } = req.body || {};
+    if (typeof prompt !== "string" || !prompt.trim()) {
+      return res.status(400).json({ error: "Missing or empty prompt" });
+    }
+
+    const { market } = loadContracts(provider);
+    const job = await market.getJob(BigInt(jobId));
+    if (Number(job.status) === 0) {
+      return res.status(404).json({ error: `Job ${jobId} does not exist on-chain` });
+    }
+
+    const computedHash = hashText(prompt);
+    if (computedHash.toLowerCase() !== job.promptHash.toLowerCase()) {
+      return res.status(400).json({
+        error: "Prompt hash does not match on-chain promptHash",
+        computedHash,
+        onChainPromptHash: job.promptHash
+      });
+    }
+
+    prompts.set(String(jobId), prompt);
+    saveData();
+
+    return res.json({ ok: true, jobId: String(jobId), promptHash: computedHash });
+  } catch (err) {
+    console.error(`[POST /jobs/${req.params.id}/prompt]`, err.message);
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+app.get("/jobs/:id/prompt", (req, res) => {
+  const jobId = String(req.params.id);
+  if (!prompts.has(jobId)) {
+    return res.status(404).json({ error: `Prompt not stored for job ${jobId}` });
+  }
+  return res.json({ prompt: prompts.get(jobId) });
+});
+
+app.post("/jobs/:id/result", async (req, res) => {
+  try {
+    const jobId = String(req.params.id);
+    const { node, text } = req.body || {};
+    if (!node || !ethers.isAddress(node)) {
+      return res.status(400).json({ error: "Invalid node address" });
+    }
+    if (typeof text !== "string") {
+      return res.status(400).json({ error: "Missing result text" });
+    }
+
+    const checksumNode = ethers.getAddress(node);
+    const { market } = loadContracts(provider);
+    const job = await market.getJob(BigInt(jobId));
+    if (Number(job.status) === 0) {
+      return res.status(404).json({ error: `Job ${jobId} does not exist on-chain` });
+    }
+
+    const assignedCount = Number(job.assignedCount);
+    let slot = -1;
+    for (let i = 0; i < assignedCount; i++) {
+      if (job.assigned[i].toLowerCase() === checksumNode.toLowerCase()) {
+        slot = i;
+        break;
+      }
+    }
+
+    if (slot === -1) {
+      return res.status(400).json({ error: `Node ${checksumNode} is not assigned to job ${jobId}` });
+    }
+    if (!job.submitted[slot]) {
+      return res.status(400).json({ error: `Node ${checksumNode} has not submitted on-chain for job ${jobId}` });
+    }
+
+    const onChainHash = job.resultHashes[slot];
+    const computedHash = hashText(text);
+    if (computedHash.toLowerCase() !== onChainHash.toLowerCase()) {
+      return res.status(400).json({
+        error: "Result text hash does not match on-chain resultHash",
+        computedHash,
+        onChainHash
+      });
+    }
+
+    const existing = results.get(jobId) || {};
+    existing[checksumNode.toLowerCase()] = {
+      node: checksumNode,
+      text,
+      hash: computedHash
+    };
+    results.set(jobId, existing);
+    saveData();
+
+    return res.json({ ok: true, jobId, node: checksumNode, hash: computedHash, onChainHash });
+  } catch (err) {
+    console.error(`[POST /jobs/${req.params.id}/result]`, err.message);
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+app.get("/jobs/:id/results", async (req, res) => {
+  try {
+    const jobId = String(req.params.id);
+    const stored = results.get(jobId) || {};
+    const { market } = loadContracts(provider);
+    const job = await market.getJob(BigInt(jobId));
+
+    const assignedCount = Number(job.assignedCount);
+    const onChainByNode = new Map();
+    for (let i = 0; i < assignedCount; i++) {
+      if (job.submitted[i]) {
+        onChainByNode.set(job.assigned[i].toLowerCase(), job.resultHashes[i]);
+      }
+    }
+
+    const output = Object.values(stored).map((entry) => ({
+      node: entry.node,
+      text: entry.text,
+      hash: entry.hash,
+      onChainHash: onChainByNode.get(entry.node.toLowerCase()) || null
+    }));
+
+    return res.json(output);
+  } catch (err) {
+    console.error(`[GET /jobs/${req.params.id}/results]`, err.message);
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+app.get("/nodes", async (_req, res) => {
+  try {
+    const { registry } = loadContracts(provider);
+    const activeAddresses = await registry.getActiveNodes();
+    const details = await Promise.all(
+      activeAddresses.map(async (addr) => {
+        const info = await registry.getNode(addr);
+        return {
+          address: ethers.getAddress(addr),
+          owner: info.owner,
+          endpoint: info.endpoint,
+          model: info.model,
+          stake: ethers.formatEther(info.stake),
+          stakeWei: info.stake.toString(),
+          active: info.active,
+          activeJobs: Number(info.activeJobs),
+          jobsCompleted: Number(info.jobsCompleted),
+          timesSlashed: Number(info.timesSlashed),
+          totalSlashed: ethers.formatEther(info.totalSlashed),
+          registeredAt: Number(info.registeredAt)
+        };
+      })
+    );
+    return res.json(details);
+  } catch (err) {
+    console.error("[GET /nodes]", err.message);
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+app.listen(PORT, () => {
+  console.log(`VeriCompute Coordinator listening on http://localhost:${PORT}`);
+  console.log(`Connected RPC: ${RPC_URL}`);
+});

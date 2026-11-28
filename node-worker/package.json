@@ -1,0 +1,21 @@
+{
+  "name": "@vericompute/node-worker",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node src/worker.js",
+    "node1": "node src/worker.js --env=.env.node1",
+    "node2": "node src/worker.js --env=.env.node2",
+    "node3": "node src/worker.js --env=.env.node3",
+    "node1:local": "node src/worker.js --local --name=node-1",
+    "node2:local": "node src/worker.js --local --name=node-2",
+    "node3:local": "node src/worker.js --local --name=node-3",
+    "node3:malicious": "node src/worker.js --env=.env.node3 --malicious"
+  },
+  "dependencies": {
+    "@vericompute/shared": "*",
+    "dotenv": "^16.4.5",
+    "ethers": "^6.13.4"
+  }
+}

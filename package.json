@@ -1,0 +1,46 @@
+{
+  "name": "vericompute",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Verifiable Decentralized AI Inference on Avalanche Fuji",
+  "type": "module",
+  "workspaces": [
+    "contracts",
+    "coordinator",
+    "node-worker",
+    "frontend",
+    "shared"
+  ],
+  "scripts": {
+    "compile": "npm --workspace=contracts run compile",
+    "test": "npm --workspace=contracts run test",
+    "deploy:fuji": "npm --workspace=contracts run deploy:fuji",
+    "setup:nodes": "npm --workspace=contracts run setup:nodes",
+    "local:chain": "npm --workspace=contracts run node:local",
+    "local:setup": "npm run compile && npm run deploy:local && npm run setup:nodes:local",
+    "deploy:local": "npm --workspace=contracts run deploy:local",
+    "setup:nodes:local": "npm --workspace=contracts run setup:nodes:local",
+    "coordinator": "npm --workspace=coordinator run start",
+    "coordinator:local": "npm --workspace=coordinator run start:local",
+    "node1": "npm --workspace=node-worker run node1",
+    "node2": "npm --workspace=node-worker run node2",
+    "node3": "npm --workspace=node-worker run node3",
+    "node1:local": "npm --workspace=node-worker run node1:local",
+    "node2:local": "npm --workspace=node-worker run node2:local",
+    "node3:local": "npm --workspace=node-worker run node3:local",
+    "node3:malicious": "npm --workspace=node-worker run node3:malicious",
+    "frontend": "npm --workspace=frontend run dev",
+    "frontend:local": "npm --workspace=frontend run dev -- --mode hardhat",
+    "build:frontend": "npm --workspace=frontend run build",
+    "dev:all": "concurrently -n coord,node1,node2,node3,web -c blue,green,cyan,yellow,magenta \"npm run coordinator\" \"npm run node1\" \"npm run node2\" \"npm run node3\" \"npm run frontend\"",
+    "dev:all:local": "concurrently -n coord,node1,node2,node3,web -c blue,green,cyan,yellow,magenta \"npm run coordinator:local\" \"npm run node1:local\" \"npm run node2:local\" \"npm run node3:local\" \"npm run frontend:local\"",
+    "dev:all:malicious": "concurrently -n coord,node1,node2,node3,web -c blue,green,cyan,red,magenta \"npm run coordinator\" \"npm run node1\" \"npm run node2\" \"npm run node3:malicious\" \"npm run frontend\"",
+    "simulate": "node scripts/simulate-demo.js",
+    "simulate:local": "node scripts/simulate-demo.js --local",
+    "generate-wallets": "node scripts/generate-wallets.js"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.0",
+    "ethers": "^6.13.4"
+  }
+}

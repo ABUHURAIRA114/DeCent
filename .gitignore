@@ -1,0 +1,14 @@
+node_modules/
+.env
+.env.*
+!.env.example
+!node-worker/.env.node*.example
+coordinator/data.json
+*.lastblock
+node-worker/.state*
+contracts/artifacts/
+contracts/cache/
+contracts/typechain-types/
+frontend/dist/
+.DS_Store
+Thumbs.db

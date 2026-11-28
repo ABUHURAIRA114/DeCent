@@ -1,0 +1,15 @@
+{
+  "name": "@vericompute/shared",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./hash": "./hash.js",
+    "./deployments/fuji.json": "./deployments/fuji.json",
+    "./abi/NodeRegistry.json": "./abi/NodeRegistry.json",
+    "./abi/JobMarket.json": "./abi/JobMarket.json"
+  },
+  "dependencies": {
+    "ethers": "^6.13.4"
+  }
+}
