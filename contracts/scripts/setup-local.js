@@ -9,8 +9,8 @@ async function main() {
   }
 
   const deployment = JSON.parse(fs.readFileSync(deploymentPath, "utf8"));
-  if (Number(deployment.schemaVersion) !== 2) {
-    throw new Error("Local deployment uses an incompatible node schema. Run deploy:local first.");
+  if (Number(deployment.schemaVersion) !== 3) {
+    throw new Error("Local deployment uses an incompatible schema. Run deploy:local first.");
   }
   const registryAbi = JSON.parse(
     fs.readFileSync(path.resolve(__dirname, "../../shared/abi/NodeRegistry.json"), "utf8")

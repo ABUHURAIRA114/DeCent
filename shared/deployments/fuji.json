@@ -1,7 +1,7 @@
 {
-  "schemaVersion": 2,
+  "schemaVersion": 3,
   "chainId": 43113,
-  "nodeRegistry": "0xF88b4C3D2Da522606dF656FbaD4D995d395B925C",
-  "jobMarket": "0x189bca57FC5e5204b59057F15B18B9D29Ee00e80",
-  "deployBlock": 61776643
+  "nodeRegistry": "0x59e8B75e0c7Bf1ba436f2fCbf91B612CcA9648c5",
+  "jobMarket": "0x8aa0159f09e768325B9A09ed750AC3dF721D5E31",
+  "deployBlock": 61777582
 }

@@ -188,7 +188,7 @@ Local deployments are written to `shared/deployments/local.json`; the Fuji deplo
    ```bash
    npm run deploy:fuji
    ```
-   If `shared/deployments/fuji.json` points to the old address-keyed contracts, first unregister old nodes using each old owner wallet and confirm their stakes are refunded. Old contracts are immutable, and new contracts cannot move or refund old stakes. Then explicitly force the new deployment from PowerShell:
+   If `shared/deployments/fuji.json` points to a prior schema, withdraw any recoverable stakes before redeploying. Contracts are immutable; a new deployment cannot migrate state or refund old stakes. Schema 2 also cannot withdraw residual stake from a slashed, inactive node. Then explicitly force the new deployment from PowerShell:
    ```powershell
    $env:FORCE_REDEPLOY = "true"
    npm run deploy:fuji
@@ -244,10 +244,10 @@ Local deployments are written to `shared/deployments/local.json`; the Fuji deplo
 - **0-indexed Job IDs**: `JobMarket.nextJobId` starts at `0`, so the first job is `#0` (`Status.None = 0` distinguishes uninitialized storage).
 - **Node IDs**: Registrations receive monotonically increasing IDs starting at `1`; jobs assign and record node IDs, while stake and rewards belong to the registration owner.
 - **Worker env loading**: `node-worker/src/worker.js` loads root `.env` first, then overrides it with the selected `node-worker/.env.*` file. Workers require a configured `NODE_ID` or comma-separated `NODE_IDS`; they no longer auto-register.
-- **Deploy-once guard**: `deploy.js` checks the Fuji deployment's schema and live bytecode. It skips deployment for the current schema; upgrading from the old address-keyed schema requires the explicit `FORCE_REDEPLOY=true` after old stakes are withdrawn.
+- **Deploy-once guard**: `deploy.js` checks the Fuji deployment's schema and live bytecode. It skips deployment for the current schema; upgrading from a prior schema requires the explicit `FORCE_REDEPLOY=true` after reviewing old stakes.
 - **No-response slash recipient**: On `refundExpired`, `JobMarket` calls `NodeRegistry.slash(nodeId, SLASH_NO_RESPONSE, user, user)` so 100% of the `0.001 AVAX` slash goes to the user as compensation while keeping `NodeRegistry.slash`'s 4-argument interface clean.
 
-- **Existing Fuji deployment**: The contracts are not upgradeable. Deploying this node-ID version requires new Fuji contracts; it does not deactivate old-contract nodes or unlock their stakes. Unregister each old node using its original owner wallet on the existing deployment before switching the frontend/workers, if you want those old stakes refunded.
+- **Existing Fuji deployment**: The contracts are not upgradeable. Deploying a new schema requires new Fuji contracts; it does not deactivate old-contract nodes or unlock their stakes. Schema 3 lets owners withdraw residual stake from inactive nodes or top them up to reactivate them, but cannot recover funds already locked in older contracts.
 
 ---
 

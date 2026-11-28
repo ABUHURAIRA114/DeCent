@@ -114,13 +114,19 @@ function log(color, msg) {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-function loadState(currentBlock) {
+function loadState(currentBlock, deploymentBlock) {
+  const firstReplayBlock = Math.max(
+    Math.max(0, Number(deploymentBlock || 0) - 1),
+    currentBlock - 1500
+  );
   try {
     if (fs.existsSync(STATE_FILE)) {
       const parsed = JSON.parse(fs.readFileSync(STATE_FILE, "utf8"));
       return {
         lastProcessedBlock:
-          typeof parsed.lastProcessedBlock === "number" ? parsed.lastProcessedBlock : currentBlock,
+          typeof parsed.lastProcessedBlock === "number"
+            ? Math.min(parsed.lastProcessedBlock, firstReplayBlock)
+            : firstReplayBlock,
         processedJobs: new Set((parsed.processedJobs || []).map(String))
       };
     }
@@ -128,7 +134,7 @@ function loadState(currentBlock) {
     log("yellow", `Could not read state file, starting fresh: ${err.message}`);
   }
   return {
-    lastProcessedBlock: currentBlock,
+    lastProcessedBlock: firstReplayBlock,
     processedJobs: new Set()
   };
 }
@@ -291,9 +297,9 @@ async function main() {
   }
 
   const deployment = JSON.parse(fs.readFileSync(DEPLOYMENT_FILE, "utf8"));
-  if (Number(deployment.schemaVersion) !== 2) {
+  if (Number(deployment.schemaVersion) !== 3) {
     throw new Error(
-      "The configured contracts use an incompatible node schema. Deploy the node-ID contracts and update the deployment file."
+      "The configured contracts use an incompatible schema. Deploy the current contracts and update the deployment file."
     );
   }
   const registryAbi = JSON.parse(fs.readFileSync(REGISTRY_ABI_FILE, "utf8"));
@@ -327,7 +333,7 @@ async function main() {
   const currentBlock = await provider.getBlockNumber();
   const state = LOCAL_MODE
     ? { lastProcessedBlock: currentBlock, processedJobs: new Set() }
-    : loadState(currentBlock);
+    : loadState(currentBlock, deployment.deployBlock);
   log("cyan", `Polling JobAssigned events every 3s from block ${state.lastProcessedBlock}...`);
 
   const filter = market.filters.JobAssigned(null, null, wallet.address);

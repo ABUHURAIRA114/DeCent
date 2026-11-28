@@ -236,6 +236,46 @@ describe("DeCent (NodeRegistry + JobMarket)", function () {
     expect(infoB.activeJobs).to.equal(0n);
   });
 
+  it("lets owners withdraw or reactivate slashed inactive nodes", async function () {
+    await registerAllThreeNodes();
+    await market.connect(user).createJob(
+      ethers.keccak256(ethers.toUtf8Bytes("recover inactive nodes")),
+      "qwen2.5:0.5b",
+      { value: JOB_PAYMENT }
+    );
+    const job = await market.getJob(0);
+    const nodeIdA = job.assigned[0];
+    const nodeIdB = job.assigned[1];
+
+    await time.increase(JOB_TIMEOUT + 1);
+    await market.connect(outsider).refundExpired(0);
+
+    const remainingStake = MIN_STAKE - SLASH_NO_RESPONSE;
+    for (const nodeId of [nodeIdA, nodeIdB]) {
+      const info = await registry.getNode(nodeId);
+      expect(info.active).to.equal(false);
+      expect(info.stake).to.equal(remainingStake);
+    }
+
+    const ownerA = await signerForNode(nodeIdA);
+    const balanceBefore = await ethers.provider.getBalance(ownerA.address);
+    const withdrawTx = await registry.connect(ownerA).unregisterNodes([nodeIdA]);
+    const withdrawReceipt = await withdrawTx.wait();
+    const gasCost = withdrawReceipt.gasUsed * withdrawReceipt.gasPrice;
+    expect((await ethers.provider.getBalance(ownerA.address)) - balanceBefore + gasCost)
+      .to.equal(remainingStake);
+    expect((await registry.getNode(nodeIdA)).stake).to.equal(0n);
+
+    const ownerB = await signerForNode(nodeIdB);
+    const partialTopUp = ethers.parseEther("0.0005");
+    await registry.connect(ownerB).addStake(nodeIdB, { value: partialTopUp });
+    expect((await registry.getNode(nodeIdB)).active).to.equal(false);
+    await registry.connect(ownerB).addStake(nodeIdB, { value: partialTopUp });
+    const reactivated = await registry.getNode(nodeIdB);
+    expect(reactivated.active).to.equal(true);
+    expect(reactivated.stake).to.equal(MIN_STAKE);
+  });
+
   it("rejects low stakes, unauthorized submissions, duplicate submissions and unregistering locked nodes", async function () {
     await expect(
       registry.connect(node1).registerNode("low-stake", "qwen2.5:0.5b", {

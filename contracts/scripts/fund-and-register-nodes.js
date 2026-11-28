@@ -9,9 +9,9 @@ async function main() {
     throw new Error("shared/deployments/fuji.json not found. Run deploy:fuji first.");
   }
   const deployment = JSON.parse(fs.readFileSync(deploymentPath, "utf8"));
-  if (Number(deployment.schemaVersion) !== 2) {
+  if (Number(deployment.schemaVersion) !== 3) {
     throw new Error(
-      "Fuji deployment uses an incompatible node schema. Recover old stakes, then deploy the node-ID contracts first."
+      "Fuji deployment uses an incompatible schema. Deploy the current contracts before registering nodes."
     );
   }
   const model = process.env.MODEL || "qwen2.5:0.5b";

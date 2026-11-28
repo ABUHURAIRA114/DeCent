@@ -76,9 +76,12 @@ contract NodeRegistry is Ownable, ReentrancyGuard {
     function addStake(uint256 nodeId) external payable nonReentrant {
         Node storage n = nodes[nodeId];
         require(n.owner == msg.sender, "Caller is not node owner");
-        require(n.active, "Node not active");
+        require(n.stake > 0, "Node has no stake");
         require(msg.value > 0, "Stake amount must be positive");
         n.stake += msg.value;
+        if (n.stake >= MIN_STAKE) {
+            n.active = true;
+        }
         emit StakeAdded(nodeId, msg.value, n.stake);
     }
 
@@ -90,7 +93,7 @@ contract NodeRegistry is Ownable, ReentrancyGuard {
             uint256 nodeId = ids[i];
             Node storage n = nodes[nodeId];
             require(n.owner == msg.sender, "Caller is not node owner");
-            require(n.active, "Node not active");
+            require(n.stake > 0, "Node has no stake");
             require(n.activeJobs == 0, "Node has active jobs");
 
             uint256 nodeRefund = n.stake;

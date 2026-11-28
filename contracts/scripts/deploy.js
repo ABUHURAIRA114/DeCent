@@ -1,7 +1,7 @@
 const fs = require("fs");
 const path = require("path");
 const hre = require("hardhat");
-const CONTRACT_SCHEMA_VERSION = 2;
+const CONTRACT_SCHEMA_VERSION = 3;
 
 async function main() {
   const [deployer] = await hre.ethers.getSigners();
@@ -16,7 +16,7 @@ async function main() {
   const abiDir = path.join(sharedDir, "abi");
   const deploymentPath = path.join(deploymentsDir, chainId === 31337 ? "local.json" : "fuji.json");
 
-  // Guard against duplicate deployment and old node-address contract schemas.
+  // Guard against duplicate deployment and incompatible contract versions.
   if (chainId === 43113 && fs.existsSync(deploymentPath)) {
     const existing = JSON.parse(fs.readFileSync(deploymentPath, "utf8"));
     if (
@@ -44,7 +44,7 @@ async function main() {
           process.env.FORCE_REDEPLOY !== "true"
         ) {
           throw new Error(
-            "Existing Fuji contracts use the old address-keyed node schema. Unregister old nodes and withdraw their stakes, then set FORCE_REDEPLOY=true to deploy the node-ID contracts."
+            `Existing Fuji contracts use schema ${existing.schemaVersion ?? "unknown"}; this code requires schema ${CONTRACT_SCHEMA_VERSION}. Review existing stakes, then set FORCE_REDEPLOY=true to deploy the current contracts. Existing contract state and stakes will not migrate.`
           );
         }
       }

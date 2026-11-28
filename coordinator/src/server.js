@@ -150,9 +150,9 @@ function loadDeployment() {
     throw new Error(`Deployment file not found: ${DEPLOYMENT_FILE}`);
   }
   const deployment = JSON.parse(fs.readFileSync(DEPLOYMENT_FILE, "utf8"));
-  if (Number(deployment.schemaVersion) !== 2) {
+  if (Number(deployment.schemaVersion) !== 3) {
     throw new Error(
-      "The configured contracts use an incompatible node schema. Deploy the node-ID contracts and update the deployment file."
+      "The configured contracts use an incompatible schema. Deploy the current contracts and update the deployment file."
     );
   }
   return deployment;

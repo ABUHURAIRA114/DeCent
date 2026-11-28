@@ -32,8 +32,8 @@ export function BecomeNode({ wallet, nodes, onUpdated }: Props) {
   const myNodes = wallet.account
     ? nodes.filter((node) => node.owner.toLowerCase() === wallet.account!.toLowerCase())
     : [];
-  const activeNodes = myNodes.filter((node) => node.active);
-  const hasActiveJobs = activeNodes.some((node) => node.activeJobs > 0);
+  const nodesWithStake = myNodes.filter((node) => node.stake > 0n);
+  const hasActiveJobs = nodesWithStake.some((node) => node.activeJobs > 0);
 
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -98,17 +98,17 @@ export function BecomeNode({ wallet, nodes, onUpdated }: Props) {
       setError("Connect your wallet to the selected network first.");
       return;
     }
-    if (activeNodes.length === 0) {
-      setError("This wallet has no active nodes to unregister.");
+    if (nodesWithStake.length === 0) {
+      setError("This wallet has no staked nodes to withdraw.");
       return;
     }
     if (hasActiveJobs) {
       setError("Wait until all your nodes have finished their active jobs before unregistering.");
       return;
     }
-    const totalStake = activeNodes.reduce((sum, node) => sum + node.stake, 0n);
+    const totalStake = nodesWithStake.reduce((sum, node) => sum + node.stake, 0n);
     if (!window.confirm(
-      `Unregister ${activeNodes.length} active node(s) and return ${formatAvax(totalStake)} AVAX stake to this wallet?`
+      `Unregister ${nodesWithStake.length} node(s) and return ${formatAvax(totalStake)} AVAX stake to this wallet?`
     )) {
       return;
     }
@@ -116,7 +116,7 @@ export function BecomeNode({ wallet, nodes, onUpdated }: Props) {
     setBusy(true);
     try {
       const registry = new Contract(DEPLOYMENT.nodeRegistry, NODE_REGISTRY_ABI, wallet.signer);
-      const nodeIds = activeNodes.map((node) => BigInt(node.nodeId));
+      const nodeIds = nodesWithStake.map((node) => BigInt(node.nodeId));
       const tx = await registry.unregisterNodes(nodeIds);
       setTxHash(tx.hash);
       setStatus(`Unregistering ${nodeIds.length} node(s) and returning stake...`);
@@ -206,7 +206,7 @@ export function BecomeNode({ wallet, nodes, onUpdated }: Props) {
           <button
             type="button"
             onClick={handleUnregisterAll}
-            disabled={busy || activeNodes.length === 0 || hasActiveJobs}
+            disabled={busy || nodesWithStake.length === 0 || hasActiveJobs}
             className="inline-flex items-center gap-2 rounded-xl border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs font-semibold text-red-200 hover:bg-red-500/20 disabled:cursor-not-allowed disabled:opacity-50"
           >
             <Trash2 className="h-4 w-4" />
