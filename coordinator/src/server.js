@@ -5,6 +5,7 @@ import express from "express";
 import cors from "cors";
 import dotenv from "dotenv";
 import { ethers } from "ethers";
+import pg from "pg";
 import { hashText } from "@vericompute/shared/hash";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -13,6 +14,10 @@ const ROOT_DIR = path.resolve(__dirname, "../..");
 
 dotenv.config({ path: path.join(ROOT_DIR, ".env") });
 
+const { Pool } = pg;
+const storePool = process.env.DATABASE_URL
+  ? new Pool({ connectionString: process.env.DATABASE_URL })
+  : null;
 const LOCAL_MODE = process.argv.includes("--local");
 const PORT = LOCAL_MODE ? 8788 : Number(process.env.PORT || 8787);
 const RPC_URL = LOCAL_MODE
@@ -21,7 +26,9 @@ const RPC_URL = LOCAL_MODE
 const DATA_FILE = process.env.DATA_FILE
   ? path.resolve(process.env.DATA_FILE)
   : path.join(__dirname, LOCAL_MODE ? "../data.local.json" : "../data.json");
-fs.mkdirSync(path.dirname(DATA_FILE), { recursive: true });
+if (!storePool) {
+  fs.mkdirSync(path.dirname(DATA_FILE), { recursive: true });
+}
 const DEPLOYMENT_FILE = LOCAL_MODE
   ? path.join(ROOT_DIR, "shared/deployments/local.json")
   : process.env.DEPLOYMENT_FILE || path.join(ROOT_DIR, "shared/deployments/fuji.json");
@@ -54,12 +61,86 @@ function loadData() {
   }
 }
 
-function saveData() {
+function saveData(nextPrompts = prompts, nextResults = results) {
   const payload = {
-    prompts: Object.fromEntries(prompts.entries()),
-    results: Object.fromEntries(results.entries())
+    prompts: Object.fromEntries(nextPrompts.entries()),
+    results: Object.fromEntries(nextResults.entries())
   };
   fs.writeFileSync(DATA_FILE, JSON.stringify(payload, null, 2));
+}
+
+async function initializeStore() {
+  if (!storePool) {
+    loadData();
+    console.log(`[store] Using JSON file ${DATA_FILE}`);
+    return;
+  }
+
+  await storePool.query(`
+    CREATE TABLE IF NOT EXISTS vericompute_prompts (
+      job_id TEXT PRIMARY KEY,
+      prompt TEXT NOT NULL
+    )
+  `);
+  await storePool.query(`
+    CREATE TABLE IF NOT EXISTS vericompute_results (
+      job_id TEXT PRIMARY KEY,
+      results JSONB NOT NULL DEFAULT '{}'::jsonb
+    )
+  `);
+
+  const [promptRows, resultRows] = await Promise.all([
+    storePool.query("SELECT job_id, prompt FROM vericompute_prompts"),
+    storePool.query("SELECT job_id, results FROM vericompute_results")
+  ]);
+  for (const row of promptRows.rows) {
+    prompts.set(String(row.job_id), row.prompt);
+  }
+  for (const row of resultRows.rows) {
+    results.set(String(row.job_id), row.results);
+  }
+  console.log(
+    `[store] Connected to PostgreSQL; loaded ${prompts.size} prompts and ${results.size} job result sets`
+  );
+}
+
+async function storePrompt(jobId, prompt) {
+  if (storePool) {
+    await storePool.query(
+      `INSERT INTO vericompute_prompts (job_id, prompt)
+       VALUES ($1, $2)
+       ON CONFLICT (job_id) DO UPDATE SET prompt = EXCLUDED.prompt`,
+      [jobId, prompt]
+    );
+    prompts.set(jobId, prompt);
+    return;
+  }
+
+  const nextPrompts = new Map(prompts);
+  nextPrompts.set(jobId, prompt);
+  saveData(nextPrompts);
+  prompts.set(jobId, prompt);
+}
+
+async function storeResult(jobId, nodeKey, entry) {
+  if (storePool) {
+    const { rows } = await storePool.query(
+      `INSERT INTO vericompute_results (job_id, results)
+       VALUES ($1, $2::jsonb)
+       ON CONFLICT (job_id) DO UPDATE
+       SET results = vericompute_results.results || EXCLUDED.results
+       RETURNING results`,
+      [jobId, JSON.stringify({ [nodeKey]: entry })]
+    );
+    results.set(jobId, rows[0].results);
+    return;
+  }
+
+  const updated = { ...(results.get(jobId) || {}), [nodeKey]: entry };
+  const nextResults = new Map(results);
+  nextResults.set(jobId, updated);
+  saveData(prompts, nextResults);
+  results.set(jobId, updated);
 }
 
 function loadContracts(provider) {
@@ -77,8 +158,6 @@ function loadContracts(provider) {
   const market = new ethers.Contract(deployment.jobMarket, marketAbi, provider);
   return { deployment, registry, market };
 }
-
-loadData();
 
 const provider = new ethers.JsonRpcProvider(RPC_URL);
 const app = express();
@@ -104,7 +183,8 @@ app.get("/health", async (_req, res) => {
     res.json({
       ok: true,
       chainId: Number(network.chainId),
-      blockNumber
+      blockNumber,
+      storage: storePool ? "postgres" : "file"
     });
   } catch (err) {
     res.status(500).json({ ok: false, error: err.message });
@@ -134,8 +214,7 @@ app.post("/jobs/:id/prompt", async (req, res) => {
       });
     }
 
-    prompts.set(String(jobId), prompt);
-    saveData();
+    await storePrompt(String(jobId), prompt);
 
     return res.json({ ok: true, jobId: String(jobId), promptHash: computedHash });
   } catch (err) {
@@ -196,14 +275,12 @@ app.post("/jobs/:id/result", async (req, res) => {
       });
     }
 
-    const existing = results.get(jobId) || {};
-    existing[checksumNode.toLowerCase()] = {
+    const entry = {
       node: checksumNode,
       text,
       hash: computedHash
     };
-    results.set(jobId, existing);
-    saveData();
+    await storeResult(jobId, checksumNode.toLowerCase(), entry);
 
     return res.json({ ok: true, jobId, node: checksumNode, hash: computedHash, onChainHash });
   } catch (err) {
@@ -271,7 +348,15 @@ app.get("/nodes", async (_req, res) => {
   }
 });
 
-app.listen(PORT, () => {
-  console.log(`VeriCompute Coordinator listening on http://localhost:${PORT}`);
-  console.log(`Connected RPC: ${RPC_URL}`);
+async function startServer() {
+  await initializeStore();
+  app.listen(PORT, () => {
+    console.log(`VeriCompute Coordinator listening on http://localhost:${PORT}`);
+    console.log(`Connected RPC: ${RPC_URL}`);
+  });
+}
+
+startServer().catch((err) => {
+  console.error("[startup] Failed to initialize coordinator storage:", err);
+  process.exit(1);
 });

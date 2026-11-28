@@ -230,6 +230,12 @@ Local deployments are written to `shared/deployments/local.json`; the Fuji deplo
 
 ---
 
+## Hosted Coordinator Storage
+
+The coordinator uses PostgreSQL when `DATABASE_URL` is set and creates its tables automatically. Without it, the coordinator stores prompts and results in a local JSON file. That local-file mode is suitable for development, but Render's free web-service filesystem is ephemeral and can lose the file after a restart or spin-down.
+
+For a free Render deployment, create a PostgreSQL database with a provider such as Neon and set its connection string as the coordinator service's `DATABASE_URL` environment variable. Keep this value private; do not use a `VITE_` variable. The coordinator's `/health` response reports `"storage":"postgres"` when it is using the database.
+
 ## Known Limitations
 
 1. **LLM Nondeterminism Across Hardware**: Different GPUs, drivers, or floating-point kernels can cause token divergence even with `temperature: 0, seed: 42`. Mitigated in the demo by pinning the same model (`qwen2.5:0.5b`), quantization, and sampling parameters. Production path: TEE attestation (Intel TDX / NVIDIA Confidential Computing), semantic/embedding tolerance verification, or zkML proofs.
