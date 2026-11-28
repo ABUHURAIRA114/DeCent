@@ -34,12 +34,13 @@ export default function App() {
     setLoadingNodes(true);
     try {
       const { registry } = getReadContracts();
-      const addrs: string[] = await registry.getAllNodes();
+      const nodeIds: bigint[] = await registry.getAllNodes();
       const records = await Promise.all(
-        addrs.map(async (addr) => {
-          const n = await registry.getNode(addr);
+        nodeIds.map(async (nodeId) => {
+          const n = await registry.getNode(nodeId);
           return {
-            address: addr,
+            nodeId: nodeId.toString(),
+            owner: n.owner,
             endpoint: n.endpoint,
             model: n.model,
             stake: n.stake,

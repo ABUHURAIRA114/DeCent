@@ -71,6 +71,27 @@ function resolvePrivateKey() {
 }
 
 const NODE_PRIVATE_KEY = resolvePrivateKey();
+function resolveNodeIds() {
+  const configured = process.env.NODE_IDS || process.env.NODE_ID;
+  if (configured) {
+    const ids = configured.split(",").map((id) => id.trim());
+    if (ids.some((id) => !/^[1-9]\d*$/.test(id))) {
+      throw new Error("NODE_IDS must be a comma-separated list of positive node IDs");
+    }
+    if (new Set(ids).size !== ids.length) {
+      throw new Error("NODE_IDS must not contain duplicate IDs");
+    }
+    return ids;
+  }
+  if (LOCAL_MODE) {
+    const match = NODE_NAME.match(/(\d+)/);
+    if (match && Number(match[1]) >= 1 && Number(match[1]) <= 3) {
+      return [String(match[1])];
+    }
+  }
+  return [];
+}
+const NODE_IDS = resolveNodeIds();
 const FUJI_RPC_URL = LOCAL_MODE
   ? "http://127.0.0.1:8545"
   : process.env.FUJI_RPC_URL || "https://api.avax-test.network/ext/bc/C/rpc";
@@ -78,7 +99,6 @@ const COORDINATOR_URL = (
   LOCAL_MODE ? "http://localhost:8788" : process.env.COORDINATOR_URL || "http://localhost:8787"
 ).replace(/\/$/, "");
 const OLLAMA_URL = (process.env.OLLAMA_URL || "http://localhost:11434").replace(/\/$/, "");
-const MODEL = process.env.MODEL || "qwen2.5:0.5b";
 
 const DEPLOYMENT_FILE = LOCAL_MODE
   ? path.join(ROOT_DIR, "shared/deployments/local.json")
@@ -167,11 +187,11 @@ async function runOllamaInference(prompt, model) {
   return data.response || "";
 }
 
-async function postResultToCoordinator(jobId, nodeAddress, text) {
+async function postResultToCoordinator(jobId, nodeId, nodeAddress, text) {
   const res = await fetch(`${COORDINATOR_URL}/jobs/${jobId}/result`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ node: nodeAddress, text })
+    body: JSON.stringify({ nodeId, node: nodeAddress, text })
   });
   if (!res.ok) {
     const body = await res.text();
@@ -180,20 +200,21 @@ async function postResultToCoordinator(jobId, nodeAddress, text) {
   return res.json();
 }
 
-async function processJob(jobId, wallet, market, state) {
+async function processJob(jobId, nodeId, wallet, market, state) {
   const jobKey = String(jobId);
-  if (state.processedJobs.has(jobKey)) {
+  const processingKey = `${jobKey}:${nodeId}`;
+  if (state.processedJobs.has(processingKey)) {
     return;
   }
 
-  log("cyan", `Job #${jobKey} assigned`);
+  log("cyan", `Job #${jobKey} assigned to node ${nodeId}`);
 
   try {
     const job = await market.getJob(BigInt(jobKey));
     const status = Number(job.status);
     if (status !== 1 && status !== 2) {
       log("yellow", `Job #${jobKey} status is ${status} (not active), skipping`);
-      state.processedJobs.add(jobKey);
+      state.processedJobs.add(processingKey);
       saveState(state);
       return;
     }
@@ -205,9 +226,9 @@ async function processJob(jobId, wallet, market, state) {
     // Check if this node already submitted on-chain
     const assignedCount = Number(job.assignedCount);
     for (let i = 0; i < assignedCount; i++) {
-      if (job.assigned[i].toLowerCase() === wallet.address.toLowerCase() && job.submitted[i]) {
-        log("yellow", `Job #${jobKey} already submitted on-chain, skipping`);
-        state.processedJobs.add(jobKey);
+      if (job.assigned[i] === BigInt(nodeId) && job.submitted[i]) {
+        log("yellow", `Node ${nodeId} already submitted for job #${jobKey}, skipping`);
+        state.processedJobs.add(processingKey);
         saveState(state);
         return;
       }
@@ -222,7 +243,7 @@ async function processJob(jobId, wallet, market, state) {
         "red",
         `Job #${jobKey} prompt hash mismatch! Expected ${job.promptHash}, got ${computedPromptHash}. Skipping.`
       );
-      state.processedJobs.add(jobKey);
+      state.processedJobs.add(processingKey);
       saveState(state);
       return;
     }
@@ -243,15 +264,15 @@ async function processJob(jobId, wallet, market, state) {
     log("cyan", `Submitted hash ${resultHash} for Job #${jobKey}...`);
 
     // Use ethers default fee data; state.processedJobs + on-chain submitted check prevent duplicate txs
-    const tx = await market.submitResult(BigInt(jobKey), resultHash);
+    const tx = await market.submitResult(BigInt(jobKey), BigInt(nodeId), resultHash);
     log("dim", LOCAL_MODE ? `Local tx: ${tx.hash}` : `Tx: https://testnet.snowtrace.io/tx/${tx.hash}`);
     await tx.wait();
     log("green", `Job #${jobKey} on-chain submission confirmed`);
 
-    await postResultToCoordinator(jobKey, wallet.address, output);
+    await postResultToCoordinator(jobKey, nodeId, wallet.address, output);
     log("green", `Job #${jobKey} result uploaded to coordinator`);
 
-    state.processedJobs.add(jobKey);
+    state.processedJobs.add(processingKey);
     saveState(state);
   } catch (err) {
     log("red", `Error processing Job #${jobKey}: ${err.message}`);
@@ -262,42 +283,44 @@ async function main() {
   if (!NODE_PRIVATE_KEY) {
     throw new Error(`Missing NODE_PRIVATE_KEY (or NODE<n>_PRIVATE_KEY) for ${NODE_NAME}`);
   }
+  if (NODE_IDS.length === 0) {
+    throw new Error("Missing NODE_ID or NODE_IDS for this worker");
+  }
   if (!fs.existsSync(DEPLOYMENT_FILE)) {
     throw new Error(`Deployment file not found: ${DEPLOYMENT_FILE}`);
   }
 
   const deployment = JSON.parse(fs.readFileSync(DEPLOYMENT_FILE, "utf8"));
+  if (Number(deployment.schemaVersion) !== 2) {
+    throw new Error(
+      "The configured contracts use an incompatible node schema. Deploy the node-ID contracts and update the deployment file."
+    );
+  }
   const registryAbi = JSON.parse(fs.readFileSync(REGISTRY_ABI_FILE, "utf8"));
   const marketAbi = JSON.parse(fs.readFileSync(MARKET_ABI_FILE, "utf8"));
 
   const provider = new ethers.JsonRpcProvider(FUJI_RPC_URL);
   const wallet = new ethers.Wallet(NODE_PRIVATE_KEY, provider);
-  const registry = new ethers.Contract(deployment.nodeRegistry, registryAbi, wallet);
-  const market = new ethers.Contract(deployment.jobMarket, marketAbi, wallet);
+  const registry = new ethers.Contract(deployment.nodeRegistry, registryAbi, provider);
+  const market = new ethers.Contract(
+    deployment.jobMarket,
+    marketAbi,
+    new ethers.NonceManager(wallet)
+  );
 
   const balance = await provider.getBalance(wallet.address);
   log("cyan", `Address: ${wallet.address} | Balance: ${ethers.formatEther(balance)} AVAX`);
-
-  const nodeInfo = await registry.getNode(wallet.address);
-  if (!nodeInfo.active) {
-    const minNeeded = ethers.parseEther("0.015");
-    if (balance < minNeeded) {
-      log(
-        "yellow",
-        `WARNING: Balance (${ethers.formatEther(balance)} AVAX) is low; auto-registration needs >= 0.01 AVAX stake + gas.`
-      );
+  for (const nodeId of NODE_IDS) {
+    const nodeInfo = await registry.getNode(BigInt(nodeId));
+    if (!nodeInfo.active) {
+      throw new Error(`Node ${nodeId} is not active. Register it in the frontend first.`);
     }
-    log("yellow", `Node not active in registry. Registering with 0.01 AVAX stake...`);
-    const regTx = await registry.registerNode(NODE_NAME, MODEL, {
-      value: ethers.parseEther("0.01")
-    });
-    log("dim", `Tx: https://testnet.snowtrace.io/tx/${regTx.hash}`);
-    await regTx.wait();
-    log("green", `Node registered successfully!`);
-  } else {
+    if (nodeInfo.owner.toLowerCase() !== wallet.address.toLowerCase()) {
+      throw new Error(`Wallet ${wallet.address} does not own node ${nodeId}`);
+    }
     log(
       "green",
-      `Node active (stake=${ethers.formatEther(nodeInfo.stake)} AVAX, completed=${nodeInfo.jobsCompleted}, slashed=${nodeInfo.timesSlashed})`
+      `Node ${nodeId} active (stake=${ethers.formatEther(nodeInfo.stake)} AVAX, completed=${nodeInfo.jobsCompleted}, slashed=${nodeInfo.timesSlashed})`
     );
   }
 
@@ -307,7 +330,7 @@ async function main() {
     : loadState(currentBlock);
   log("cyan", `Polling JobAssigned events every 3s from block ${state.lastProcessedBlock}...`);
 
-  const filter = market.filters.JobAssigned(null, wallet.address);
+  const filter = market.filters.JobAssigned(null, null, wallet.address);
 
   while (true) {
     try {
@@ -320,8 +343,10 @@ async function main() {
           const toBlock = Math.min(cursor + 1000, latestBlock);
           const events = await market.queryFilter(filter, cursor, toBlock);
           for (const ev of events) {
-            const jobId = ev.args.jobId;
-            await processJob(jobId, wallet, market, state);
+            const nodeId = ev.args.nodeId.toString();
+            if (NODE_IDS.includes(nodeId)) {
+              await processJob(ev.args.jobId, nodeId, wallet, market, state);
+            }
           }
           state.lastProcessedBlock = toBlock;
           saveState(state);

@@ -74,7 +74,7 @@ export function ActivityFeed({ onOpenJob }: Props) {
         all.push({
           id: `s-${ev.transactionHash}-${ev.index}`,
           type: "NodeSlashed",
-          summary: `Node ${shortAddr(ev.args.node)} slashed ${formatAvax(ev.args.amount)} AVAX (${ev.args.reason})`,
+          summary: `Node #${ev.args.nodeId} slashed ${formatAvax(ev.args.amount)} AVAX (${ev.args.reason})`,
           blockNumber: ev.blockNumber,
           txHash: ev.transactionHash
         });

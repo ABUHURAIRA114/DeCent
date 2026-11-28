@@ -1,6 +1,6 @@
-# VeriCompute — Verifiable Decentralized AI Inference on Avalanche Fuji
+# DeCent — Verifiable Decentralized AI Inference on Avalanche Fuji
 
-A decentralized AI compute marketplace where independent GPU nodes stake AVAX, run LLM inference for users, and are paid or slashed on-chain based on whether redundant nodes produce matching output hashes. **Nobody has to trust a single provider.**
+A decentralized AI compute marketplace where node IDs stake AVAX, run LLM inference for users, and are paid or slashed on-chain based on whether redundant executions produce matching output hashes. Multiple node IDs may share one owner wallet; those IDs are not independent operators, so consensus guarantees are weaker when one operator controls several assigned IDs.
 
 ---
 
@@ -10,16 +10,18 @@ A decentralized AI compute marketplace where independent GPU nodes stake AVAX, r
 flowchart LR
     U["User Browser (React + Vite)"] -->|"1. createJob(promptHash, model) + AVAX"| JM["JobMarket.sol (Avalanche Fuji)"]
     U -->|"2. POST /jobs/:id/prompt"| CO["Coordinator Relay (Express + data.json)"]
-    JM -->|"3. JobAssigned events"| W1["Node Worker 1 (0-3s stagger)"]
-    JM -->|"3. JobAssigned events"| W2["Node Worker 2 (0-3s stagger)"]
+    JM -->|"3. JobAssigned(jobId, nodeId)"| W1["Node Worker 1 (0-3s stagger)"]
+    JM -->|"3. JobAssigned(jobId, nodeId)"| W2["Node Worker 2 (0-3s stagger)"]
     JM -.->|"Tiebreaker if mismatch"| W3["Node Worker 3 (0-3s stagger)"]
     W1 & W2 & W3 <-->|"Verify promptHash & upload text"| CO
     W1 & W2 & W3 -->|"Queued (OLLAMA_NUM_PARALLEL=1)"| OL["Local Ollama (localhost:11434)"]
-    W1 & W2 & W3 -->|"4. submitResult(jobId, resultHash)"| JM
+    W1 & W2 & W3 -->|"4. submitResult(jobId, nodeId, resultHash)"| JM
     JM <-->|"Lock / Unlock / Slash 50% / Pay"| NR["NodeRegistry.sol (Avalanche Fuji)"]
 ```
 
 > **Trust model:** The Coordinator is an untrusted off-chain data relay only. Every prompt and output it stores is cryptographically verified against the on-chain `promptHash` and `resultHashes` using `keccak256(normalize(text))`, and the frontend re-verifies every result hash directly in the browser.
+
+> **Operator independence:** Each registration has a unique on-chain node ID and may be owned by the same wallet as other IDs. A single operator controlling multiple IDs can influence multiple votes; use independently operated nodes when independent verification is required.
 
 ---
 
@@ -29,7 +31,7 @@ Tuned specifically to fit comfortably within a **0.5 AVAX** Fuji faucet budget o
 
 | Parameter | Value |
 |---|---|
-| `MIN_STAKE` | `0.01 AVAX` per node (`0.03 AVAX` total staked across 3 nodes) |
+| `MIN_STAKE` | `0.01 AVAX` per node ID (`0.03 AVAX` total staked across 3 IDs) |
 | Node wallet funding (`setup:nodes`) | `0.05 AVAX` per node (skipped if balance `>= 0.04 AVAX`) |
 | `MIN_PAYMENT` | `0.001 AVAX` (frontend & `simulate` default: `0.002 AVAX`) |
 | `SLASH_MISMATCH_BPS` | `5000` (50% of dishonest node's stake split to honest pair) |
@@ -160,13 +162,18 @@ Local deployments are written to `shared/deployments/local.json`; the Fuji deplo
    ```
    Paste the 4 generated private keys (`PRIVATE_KEY`, `NODE1_PRIVATE_KEY`, `NODE2_PRIVATE_KEY`, `NODE3_PRIVATE_KEY`) into `.env`.
 
-   Create per-worker env files in `node-worker/` from the examples (each uses its own wallet and shares `OLLAMA_URL=http://localhost:11434`):
+   For separate wallets, create per-worker env files in `node-worker/` from the examples. Set each `NODE_ID` to the ID shown after registration and each `NODE_PRIVATE_KEY` to the wallet that owns that ID.
    ```bash
    cp node-worker/.env.node1.example node-worker/.env.node1
    cp node-worker/.env.node2.example node-worker/.env.node2
    cp node-worker/.env.node3.example node-worker/.env.node3
    ```
-   Set each `NODE_PRIVATE_KEY` in `.env.node1`, `.env.node2`, `.env.node3` to match `NODE1_PRIVATE_KEY`..`NODE3_PRIVATE_KEY`.
+
+   For multiple node IDs owned and operated by one wallet, create one combined worker config instead:
+   ```bash
+   cp node-worker/.env.nodes.example node-worker/.env.nodes
+   ```
+   Set `NODE_PRIVATE_KEY` to the owner wallet and `NODE_IDS` to the comma-separated IDs registered by that wallet. Run the combined worker once with `npm run nodes`; this serializes transactions from the shared key.
 
    Fund the **Deployer** address (`PRIVATE_KEY`) with ~0.5 AVAX from [https://faucet.avax.network](https://faucet.avax.network).
 
@@ -177,19 +184,30 @@ Local deployments are written to `shared/deployments/local.json`; the Fuji deplo
    npm run build:frontend
    ```
 
-4. **Deploy to Avalanche Fuji ONCE** (after all local tests pass — `deploy.js` prints total gas spent and skips duplicate deploys unless `FORCE_REDEPLOY=true`):
+4. **Deploy the node-ID contracts to Avalanche Fuji** after all local tests pass. The deploy script prints total gas spent and skips duplicate deployments for the current schema.
    ```bash
    npm run deploy:fuji
    ```
+   If `shared/deployments/fuji.json` points to the old address-keyed contracts, first unregister old nodes using each old owner wallet and confirm their stakes are refunded. Old contracts are immutable, and new contracts cannot move or refund old stakes. Then explicitly force the new deployment from PowerShell:
+   ```powershell
+   $env:FORCE_REDEPLOY = "true"
+   npm run deploy:fuji
+   Remove-Item Env:FORCE_REDEPLOY
+   ```
+   The deploy script refuses an old-schema deployment without this explicit flag. Do not proceed until old stakes you want back have been withdrawn.
 
-5. **Fund and register the 3 node workers** (sends `0.05 AVAX` each if balance `< 0.04 AVAX`, stakes `0.01 AVAX` per node):
+5. **Fund and register nodes**. `npm run setup:nodes` registers one node ID for each configured `NODE1_PRIVATE_KEY`..`NODE3_PRIVATE_KEY`. To register multiple node IDs from one wallet, use the **Become a Node** UI and register each entry separately from the same connected wallet; each entry needs at least `0.01 AVAX`.
    ```bash
    npm run setup:nodes
    ```
 
-6. **Start the entire stack with one command** (Coordinator + 3 Node Workers + Frontend):
+6. **Start the entire stack**. For separate wallet workers:
    ```bash
    npm run dev:all
+   ```
+   For a shared wallet configured in `.env.nodes`, run:
+   ```bash
+   npm run dev:all:same-wallet
    ```
    Or test the whole pipeline from the terminal first before opening the UI:
    ```bash
@@ -224,9 +242,12 @@ Local deployments are written to `shared/deployments/local.json`; the Fuji deplo
 ## Design Choices & Ambiguity Notes
 
 - **0-indexed Job IDs**: `JobMarket.nextJobId` starts at `0`, so the first job is `#0` (`Status.None = 0` distinguishes uninitialized storage).
-- **Worker env loading**: `node-worker/src/worker.js` loads root `.env` first, then overrides from `node-worker/.env.node1|2|3` via `--env=.env.nodeN`, and falls back to `NODE1_PRIVATE_KEY`..`NODE3_PRIVATE_KEY` if needed.
-- **Deploy-once guard**: `deploy.js` checks whether `shared/deployments/fuji.json` already points to live bytecode on chainId `43113` and exits without spending gas unless `FORCE_REDEPLOY=true`.
-- **No-response slash recipient**: On `refundExpired`, `JobMarket` calls `NodeRegistry.slash(node, SLASH_NO_RESPONSE, user, user)` so 100% of the `0.001 AVAX` slash goes to the user as compensation while keeping `NodeRegistry.slash`'s 4-argument interface clean.
+- **Node IDs**: Registrations receive monotonically increasing IDs starting at `1`; jobs assign and record node IDs, while stake and rewards belong to the registration owner.
+- **Worker env loading**: `node-worker/src/worker.js` loads root `.env` first, then overrides it with the selected `node-worker/.env.*` file. Workers require a configured `NODE_ID` or comma-separated `NODE_IDS`; they no longer auto-register.
+- **Deploy-once guard**: `deploy.js` checks the Fuji deployment's schema and live bytecode. It skips deployment for the current schema; upgrading from the old address-keyed schema requires the explicit `FORCE_REDEPLOY=true` after old stakes are withdrawn.
+- **No-response slash recipient**: On `refundExpired`, `JobMarket` calls `NodeRegistry.slash(nodeId, SLASH_NO_RESPONSE, user, user)` so 100% of the `0.001 AVAX` slash goes to the user as compensation while keeping `NodeRegistry.slash`'s 4-argument interface clean.
+
+- **Existing Fuji deployment**: The contracts are not upgradeable. Deploying this node-ID version requires new Fuji contracts; it does not deactivate old-contract nodes or unlock their stakes. Unregister each old node using its original owner wallet on the existing deployment before switching the frontend/workers, if you want those old stakes refunded.
 
 ---
 

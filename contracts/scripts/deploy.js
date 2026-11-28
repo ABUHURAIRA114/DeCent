@@ -1,6 +1,7 @@
 const fs = require("fs");
 const path = require("path");
 const hre = require("hardhat");
+const CONTRACT_SCHEMA_VERSION = 2;
 
 async function main() {
   const [deployer] = await hre.ethers.getSigners();
@@ -15,8 +16,8 @@ async function main() {
   const abiDir = path.join(sharedDir, "abi");
   const deploymentPath = path.join(deploymentsDir, chainId === 31337 ? "local.json" : "fuji.json");
 
-  // Guard against accidental duplicate Fuji deployment
-  if (chainId === 43113 && fs.existsSync(deploymentPath) && process.env.FORCE_REDEPLOY !== "true") {
+  // Guard against duplicate deployment and old node-address contract schemas.
+  if (chainId === 43113 && fs.existsSync(deploymentPath)) {
     const existing = JSON.parse(fs.readFileSync(deploymentPath, "utf8"));
     if (
       existing.nodeRegistry &&
@@ -29,11 +30,23 @@ async function main() {
         hre.ethers.provider.getCode(existing.jobMarket)
       ]);
       if (regCode !== "0x" && mktCode !== "0x") {
-        console.log("Contracts are already deployed on Fuji (skipping duplicate deploy):");
-        console.log(`  NodeRegistry: ${existing.nodeRegistry}`);
-        console.log(`  JobMarket:    ${existing.jobMarket}`);
-        console.log("Set FORCE_REDEPLOY=true only if a contract changed and you intend to redeploy.");
-        return;
+        if (
+          Number(existing.schemaVersion) === CONTRACT_SCHEMA_VERSION &&
+          process.env.FORCE_REDEPLOY !== "true"
+        ) {
+          console.log("Current contracts are already deployed on Fuji (skipping duplicate deploy):");
+          console.log(`  NodeRegistry: ${existing.nodeRegistry}`);
+          console.log(`  JobMarket:    ${existing.jobMarket}`);
+          return;
+        }
+        if (
+          Number(existing.schemaVersion) !== CONTRACT_SCHEMA_VERSION &&
+          process.env.FORCE_REDEPLOY !== "true"
+        ) {
+          throw new Error(
+            "Existing Fuji contracts use the old address-keyed node schema. Unregister old nodes and withdraw their stakes, then set FORCE_REDEPLOY=true to deploy the node-ID contracts."
+          );
+        }
       }
     }
   }
@@ -93,6 +106,7 @@ async function main() {
   fs.mkdirSync(abiDir, { recursive: true });
 
   const deploymentInfo = {
+    schemaVersion: CONTRACT_SCHEMA_VERSION,
     chainId,
     nodeRegistry: nodeRegistryAddress,
     jobMarket: jobMarketAddress,

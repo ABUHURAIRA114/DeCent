@@ -27,7 +27,7 @@ contract JobMarket is ReentrancyGuard {
         uint256 createdAt;
         uint256 deadline;
         Status status;
-        address[3] assigned;
+        uint256[3] assigned;
         uint8 assignedCount;
         bytes32[3] resultHashes;
         bool[3] submitted;
@@ -47,8 +47,13 @@ contract JobMarket is ReentrancyGuard {
         string model,
         uint256 payment
     );
-    event JobAssigned(uint256 indexed jobId, address indexed node);
-    event ResultSubmitted(uint256 indexed jobId, address indexed node, bytes32 resultHash);
+    event JobAssigned(uint256 indexed jobId, uint256 indexed nodeId, address indexed owner);
+    event ResultSubmitted(
+        uint256 indexed jobId,
+        uint256 indexed nodeId,
+        address indexed owner,
+        bytes32 resultHash
+    );
     event JobDisputed(uint256 indexed jobId);
     event JobFinalized(uint256 indexed jobId, bytes32 finalHash, bool unanimous);
     event JobRefunded(uint256 indexed jobId, string reason);
@@ -58,9 +63,12 @@ contract JobMarket is ReentrancyGuard {
         registry = NodeRegistry(_registry);
     }
 
-    function createJob(bytes32 promptHash, string calldata model) external payable nonReentrant returns (uint256 jobId) {
+    function createJob(
+        bytes32 promptHash,
+        string calldata model
+    ) external payable nonReentrant returns (uint256 jobId) {
         require(msg.value >= MIN_PAYMENT, "Payment below MIN_PAYMENT");
-        address[] memory activeNodes = registry.getActiveNodes();
+        uint256[] memory activeNodes = registry.getActiveNodes();
         require(activeNodes.length >= MIN_ACTIVE_NODES_FOR_JOB, "Need at least 3 active nodes");
 
         jobId = nextJobId++;
@@ -74,10 +82,8 @@ contract JobMarket is ReentrancyGuard {
         uint256 len = activeNodes.length;
         uint256 idx1 = uint256(seed) % len;
         uint256 offset = 1 + (uint256(keccak256(abi.encodePacked(seed, uint256(1)))) % (len - 1));
-        uint256 idx2 = (idx1 + offset) % len;
-
-        address node1 = activeNodes[idx1];
-        address node2 = activeNodes[idx2];
+        uint256 nodeId1 = activeNodes[idx1];
+        uint256 nodeId2 = activeNodes[(idx1 + offset) % len];
 
         Job storage job = jobs[jobId];
         job.user = msg.sender;
@@ -87,39 +93,40 @@ contract JobMarket is ReentrancyGuard {
         job.createdAt = block.timestamp;
         job.deadline = block.timestamp + JOB_TIMEOUT;
         job.status = Status.Pending;
-        job.assigned[0] = node1;
-        job.assigned[1] = node2;
+        job.assigned[0] = nodeId1;
+        job.assigned[1] = nodeId2;
         job.assignedCount = 2;
 
         userJobs[msg.sender].push(jobId);
 
-        registry.lockNode(node1);
-        registry.lockNode(node2);
+        registry.lockNode(nodeId1);
+        registry.lockNode(nodeId2);
 
         emit JobCreated(jobId, msg.sender, promptHash, model, msg.value);
-        emit JobAssigned(jobId, node1);
-        emit JobAssigned(jobId, node2);
+        emit JobAssigned(jobId, nodeId1, registry.getNode(nodeId1).owner);
+        emit JobAssigned(jobId, nodeId2, registry.getNode(nodeId2).owner);
     }
 
-    function submitResult(uint256 jobId, bytes32 resultHash) external nonReentrant {
+    function submitResult(uint256 jobId, uint256 nodeId, bytes32 resultHash) external nonReentrant {
         Job storage job = jobs[jobId];
         require(job.status == Status.Pending || job.status == Status.Disputed, "Job not active");
         require(block.timestamp <= job.deadline, "Job deadline passed");
 
         uint8 slot = type(uint8).max;
         for (uint8 i = 0; i < job.assignedCount; i++) {
-            if (job.assigned[i] == msg.sender) {
+            if (job.assigned[i] == nodeId) {
                 slot = i;
                 break;
             }
         }
-        require(slot != type(uint8).max, "Caller not assigned to job");
+        require(slot != type(uint8).max, "Node ID not assigned to job");
+        require(registry.getNode(nodeId).owner == msg.sender, "Caller is not node owner");
         require(!job.submitted[slot], "Node already submitted");
 
         job.submitted[slot] = true;
         job.resultHashes[slot] = resultHash;
 
-        emit ResultSubmitted(jobId, msg.sender, resultHash);
+        emit ResultSubmitted(jobId, nodeId, msg.sender, resultHash);
 
         if (job.status == Status.Pending) {
             if (job.submitted[0] && job.submitted[1]) {
@@ -130,7 +137,6 @@ contract JobMarket is ReentrancyGuard {
                 }
             }
         } else if (job.status == Status.Disputed) {
-            // Node at slot 2 is the tiebreaker
             bytes32 h0 = job.resultHashes[0];
             bytes32 h1 = job.resultHashes[1];
             bytes32 h2 = job.resultHashes[2];
@@ -140,7 +146,6 @@ contract JobMarket is ReentrancyGuard {
             } else if (h2 == h1) {
                 _slashAndFinalize(jobId, job.assigned[0], job.assigned[1], job.assigned[2], h2);
             } else {
-                // All 3 differ: refund user in full, unlock all, do not slash anyone
                 job.status = Status.Refunded;
                 registry.unlockNode(job.assigned[0]);
                 registry.unlockNode(job.assigned[1]);
@@ -162,10 +167,10 @@ contract JobMarket is ReentrancyGuard {
         job.status = Status.Refunded;
 
         for (uint8 i = 0; i < job.assignedCount; i++) {
-            address node = job.assigned[i];
-            registry.unlockNode(node);
+            uint256 nodeId = job.assigned[i];
+            registry.unlockNode(nodeId);
             if (!job.submitted[i]) {
-                registry.slash(node, SLASH_NO_RESPONSE, payable(job.user), payable(job.user));
+                registry.slash(nodeId, SLASH_NO_RESPONSE, payable(job.user), payable(job.user));
             }
         }
 
@@ -177,16 +182,17 @@ contract JobMarket is ReentrancyGuard {
 
     function _handleDispute(uint256 jobId) internal {
         Job storage job = jobs[jobId];
-        address[] memory activeNodes = registry.getActiveNodes();
+        uint256[] memory activeNodes = registry.getActiveNodes();
 
-        address[] memory candidates = new address[](activeNodes.length);
-        uint256 count = 0;
+        uint256[] memory candidates = new uint256[](activeNodes.length);
+        uint256 count;
         for (uint256 i = 0; i < activeNodes.length; i++) {
-            address candidate = activeNodes[i];
+            uint256 candidate = activeNodes[i];
+            address candidateOwner = registry.getNode(candidate).owner;
             if (
                 candidate != job.assigned[0] &&
                 candidate != job.assigned[1] &&
-                candidate != job.user
+                candidateOwner != job.user
             ) {
                 candidates[count++] = candidate;
             }
@@ -208,39 +214,46 @@ contract JobMarket is ReentrancyGuard {
         bytes32 seed = keccak256(
             abi.encodePacked(blockhash(block.number - 1), block.timestamp, jobId, uint256(3))
         );
-        address thirdNode = candidates[uint256(seed) % count];
+        uint256 thirdNodeId = candidates[uint256(seed) % count];
 
         job.status = Status.Disputed;
-        job.assigned[2] = thirdNode;
+        job.assigned[2] = thirdNodeId;
         job.assignedCount = 3;
         job.deadline += JOB_TIMEOUT;
 
-        registry.lockNode(thirdNode);
+        registry.lockNode(thirdNodeId);
 
         emit JobDisputed(jobId);
-        emit JobAssigned(jobId, thirdNode);
+        emit JobAssigned(jobId, thirdNodeId, registry.getNode(thirdNodeId).owner);
     }
 
     function _slashAndFinalize(
         uint256 jobId,
-        address dishonestNode,
-        address honestA,
-        address honestB,
+        uint256 dishonestNodeId,
+        uint256 honestNodeA,
+        uint256 honestNodeB,
         bytes32 finalHash
     ) internal {
-        NodeRegistry.Node memory dishonestInfo = registry.getNode(dishonestNode);
+        NodeRegistry.Node memory dishonestInfo = registry.getNode(dishonestNodeId);
+        NodeRegistry.Node memory honestInfoA = registry.getNode(honestNodeA);
+        NodeRegistry.Node memory honestInfoB = registry.getNode(honestNodeB);
         uint256 slashAmount = (dishonestInfo.stake * SLASH_MISMATCH_BPS) / 10000;
 
-        registry.unlockNode(dishonestNode);
-        registry.slash(dishonestNode, slashAmount, payable(honestA), payable(honestB));
+        registry.unlockNode(dishonestNodeId);
+        registry.slash(
+            dishonestNodeId,
+            slashAmount,
+            payable(honestInfoA.owner),
+            payable(honestInfoB.owner)
+        );
 
-        _finalize(jobId, honestA, honestB, finalHash, false);
+        _finalize(jobId, honestNodeA, honestNodeB, finalHash, false);
     }
 
     function _finalize(
         uint256 jobId,
-        address honestA,
-        address honestB,
+        uint256 honestNodeA,
+        uint256 honestNodeB,
         bytes32 finalHash,
         bool unanimous
     ) internal {
@@ -248,17 +261,19 @@ contract JobMarket is ReentrancyGuard {
         job.status = Status.Completed;
         job.finalHash = finalHash;
 
-        registry.recordCompletion(honestA);
-        registry.recordCompletion(honestB);
-        registry.unlockNode(honestA);
-        registry.unlockNode(honestB);
+        NodeRegistry.Node memory nodeA = registry.getNode(honestNodeA);
+        NodeRegistry.Node memory nodeB = registry.getNode(honestNodeB);
+        registry.recordCompletion(honestNodeA);
+        registry.recordCompletion(honestNodeB);
+        registry.unlockNode(honestNodeA);
+        registry.unlockNode(honestNodeB);
 
         uint256 halfA = job.payment / 2;
         uint256 halfB = job.payment - halfA;
 
-        (bool okA, ) = payable(honestA).call{value: halfA}("");
+        (bool okA, ) = payable(nodeA.owner).call{value: halfA}("");
         require(okA, "Payment A failed");
-        (bool okB, ) = payable(honestB).call{value: halfB}("");
+        (bool okB, ) = payable(nodeB.owner).call{value: halfB}("");
         require(okB, "Payment B failed");
 
         emit JobFinalized(jobId, finalHash, unanimous);

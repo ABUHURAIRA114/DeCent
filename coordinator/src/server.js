@@ -36,8 +36,7 @@ const REGISTRY_ABI_FILE = path.join(ROOT_DIR, "shared/abi/NodeRegistry.json");
 const MARKET_ABI_FILE = path.join(ROOT_DIR, "shared/abi/JobMarket.json");
 
 // In-memory store backed by data.json
-// prompts: Map<string(jobId), string>
-// results: Map<string(jobId), Record<string(lowercase node address), { node: string, text: string, hash: string }>>
+// Prompt and result keys include the JobMarket address so redeployments cannot collide on job IDs.
 const prompts = new Map();
 const results = new Map();
 
@@ -146,14 +145,28 @@ async function storeResult(jobId, nodeKey, entry) {
   results.set(jobId, updated);
 }
 
-function loadContracts(provider) {
+function loadDeployment() {
   if (!fs.existsSync(DEPLOYMENT_FILE)) {
     throw new Error(`Deployment file not found: ${DEPLOYMENT_FILE}`);
   }
+  const deployment = JSON.parse(fs.readFileSync(DEPLOYMENT_FILE, "utf8"));
+  if (Number(deployment.schemaVersion) !== 2) {
+    throw new Error(
+      "The configured contracts use an incompatible node schema. Deploy the node-ID contracts and update the deployment file."
+    );
+  }
+  return deployment;
+}
+
+function getStorageJobId(deployment, jobId) {
+  return `${deployment.jobMarket.toLowerCase()}:${jobId}`;
+}
+
+function loadContracts(provider) {
   if (!fs.existsSync(REGISTRY_ABI_FILE) || !fs.existsSync(MARKET_ABI_FILE)) {
     throw new Error("Contract ABIs not found in shared/abi/");
   }
-  const deployment = JSON.parse(fs.readFileSync(DEPLOYMENT_FILE, "utf8"));
+  const deployment = loadDeployment();
   const registryAbi = JSON.parse(fs.readFileSync(REGISTRY_ABI_FILE, "utf8"));
   const marketAbi = JSON.parse(fs.readFileSync(MARKET_ABI_FILE, "utf8"));
 
@@ -219,7 +232,7 @@ app.post("/jobs/:id/prompt", async (req, res) => {
       return res.status(400).json({ error: "Missing or empty prompt" });
     }
 
-    const { market } = loadContracts(provider);
+    const { deployment, market } = loadContracts(provider);
     const job = await market.getJob(BigInt(jobId));
     if (Number(job.status) === 0) {
       return res.status(404).json({ error: `Job ${jobId} does not exist on-chain` });
@@ -234,7 +247,7 @@ app.post("/jobs/:id/prompt", async (req, res) => {
       });
     }
 
-    await storePrompt(String(jobId), prompt);
+    await storePrompt(getStorageJobId(deployment, String(jobId)), prompt);
 
     return res.json({ ok: true, jobId: String(jobId), promptHash: computedHash });
   } catch (err) {
@@ -245,16 +258,25 @@ app.post("/jobs/:id/prompt", async (req, res) => {
 
 app.get("/jobs/:id/prompt", (req, res) => {
   const jobId = String(req.params.id);
-  if (!prompts.has(jobId)) {
-    return res.status(404).json({ error: `Prompt not stored for job ${jobId}` });
+  try {
+    const storageJobId = getStorageJobId(loadDeployment(), jobId);
+    if (!prompts.has(storageJobId)) {
+      return res.status(404).json({ error: `Prompt not stored for job ${jobId}` });
+    }
+    return res.json({ prompt: prompts.get(storageJobId) });
+  } catch (err) {
+    console.error(`[GET /jobs/${jobId}/prompt]`, err.message);
+    return res.status(500).json({ error: err.message });
   }
-  return res.json({ prompt: prompts.get(jobId) });
 });
 
 app.post("/jobs/:id/result", async (req, res) => {
   try {
     const jobId = String(req.params.id);
-    const { node, text } = req.body || {};
+    const { nodeId, node, text } = req.body || {};
+    if (!/^[1-9]\d*$/.test(String(nodeId || ""))) {
+      return res.status(400).json({ error: "Invalid node ID" });
+    }
     if (!node || !ethers.isAddress(node)) {
       return res.status(400).json({ error: "Invalid node address" });
     }
@@ -262,8 +284,9 @@ app.post("/jobs/:id/result", async (req, res) => {
       return res.status(400).json({ error: "Missing result text" });
     }
 
+    const parsedNodeId = BigInt(nodeId);
     const checksumNode = ethers.getAddress(node);
-    const { market } = loadContracts(provider);
+    const { deployment, market, registry } = loadContracts(provider);
     const job = await market.getJob(BigInt(jobId));
     if (Number(job.status) === 0) {
       return res.status(404).json({ error: `Job ${jobId} does not exist on-chain` });
@@ -272,17 +295,22 @@ app.post("/jobs/:id/result", async (req, res) => {
     const assignedCount = Number(job.assignedCount);
     let slot = -1;
     for (let i = 0; i < assignedCount; i++) {
-      if (job.assigned[i].toLowerCase() === checksumNode.toLowerCase()) {
+      if (job.assigned[i] === parsedNodeId) {
         slot = i;
         break;
       }
     }
 
     if (slot === -1) {
-      return res.status(400).json({ error: `Node ${checksumNode} is not assigned to job ${jobId}` });
+      return res.status(400).json({ error: `Node ${parsedNodeId} is not assigned to job ${jobId}` });
     }
     if (!job.submitted[slot]) {
-      return res.status(400).json({ error: `Node ${checksumNode} has not submitted on-chain for job ${jobId}` });
+      return res.status(400).json({ error: `Node ${parsedNodeId} has not submitted on-chain for job ${jobId}` });
+    }
+
+    const nodeInfo = await registry.getNode(parsedNodeId);
+    if (nodeInfo.owner.toLowerCase() !== checksumNode.toLowerCase()) {
+      return res.status(400).json({ error: `Wallet does not own node ${parsedNodeId}` });
     }
 
     const onChainHash = job.resultHashes[slot];
@@ -296,13 +324,21 @@ app.post("/jobs/:id/result", async (req, res) => {
     }
 
     const entry = {
+      nodeId: parsedNodeId.toString(),
       node: checksumNode,
       text,
       hash: computedHash
     };
-    await storeResult(jobId, checksumNode.toLowerCase(), entry);
+    await storeResult(getStorageJobId(deployment, jobId), parsedNodeId.toString(), entry);
 
-    return res.json({ ok: true, jobId, node: checksumNode, hash: computedHash, onChainHash });
+    return res.json({
+      ok: true,
+      jobId,
+      nodeId: parsedNodeId.toString(),
+      node: checksumNode,
+      hash: computedHash,
+      onChainHash
+    });
   } catch (err) {
     console.error(`[POST /jobs/${req.params.id}/result]`, err.message);
     return res.status(500).json({ error: err.message });
@@ -312,23 +348,24 @@ app.post("/jobs/:id/result", async (req, res) => {
 app.get("/jobs/:id/results", async (req, res) => {
   try {
     const jobId = String(req.params.id);
-    const stored = results.get(jobId) || {};
-    const { market } = loadContracts(provider);
+    const { deployment, market } = loadContracts(provider);
+    const stored = results.get(getStorageJobId(deployment, jobId)) || {};
     const job = await market.getJob(BigInt(jobId));
 
     const assignedCount = Number(job.assignedCount);
-    const onChainByNode = new Map();
+    const onChainByNodeId = new Map();
     for (let i = 0; i < assignedCount; i++) {
       if (job.submitted[i]) {
-        onChainByNode.set(job.assigned[i].toLowerCase(), job.resultHashes[i]);
+        onChainByNodeId.set(job.assigned[i].toString(), job.resultHashes[i]);
       }
     }
 
     const output = Object.values(stored).map((entry) => ({
+      nodeId: entry.nodeId,
       node: entry.node,
       text: entry.text,
       hash: entry.hash,
-      onChainHash: onChainByNode.get(entry.node.toLowerCase()) || null
+      onChainHash: onChainByNodeId.get(String(entry.nodeId)) || null
     }));
 
     return res.json(output);
@@ -341,12 +378,13 @@ app.get("/jobs/:id/results", async (req, res) => {
 app.get("/nodes", async (_req, res) => {
   try {
     const { registry } = loadContracts(provider);
-    const activeAddresses = await registry.getActiveNodes();
+    const activeIds = await registry.getActiveNodes();
     const details = await Promise.all(
-      activeAddresses.map(async (addr) => {
-        const info = await registry.getNode(addr);
+      activeIds.map(async (nodeId) => {
+        const info = await registry.getNode(nodeId);
         return {
-          address: ethers.getAddress(addr),
+          nodeId: nodeId.toString(),
+          address: ethers.getAddress(info.owner),
           owner: info.owner,
           endpoint: info.endpoint,
           model: info.model,

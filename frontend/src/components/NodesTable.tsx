@@ -2,7 +2,8 @@ import { ExternalLink, RefreshCw, ShieldAlert, ShieldCheck } from "lucide-react"
 import { EXPLORER_URL, CHAIN_NAME, formatAvax, shortAddr } from "../config";
 
 export interface NodeRecord {
-  address: string;
+  nodeId: string;
+  owner: string;
   endpoint: string;
   model: string;
   stake: bigint;
@@ -69,7 +70,7 @@ export function NodesTable({ nodes, loading, onRefresh }: Props) {
           <table className="w-full text-left text-xs">
             <thead>
               <tr className="border-b border-zinc-800 text-[11px] uppercase tracking-wider text-zinc-400">
-                <th className="py-3 pr-4">Node</th>
+                <th className="py-3 pr-4">Node ID / Owner</th>
                 <th className="py-3 pr-4">Endpoint</th>
                 <th className="py-3 pr-4">Model</th>
                 <th className="py-3 pr-4">Stake</th>
@@ -84,20 +85,24 @@ export function NodesTable({ nodes, loading, onRefresh }: Props) {
                 const rep = getReputation(node);
                 const RepIcon = rep.icon;
                 return (
-                  <tr key={node.address} className="hover:bg-zinc-800/30">
+                  <tr key={node.nodeId} className="hover:bg-zinc-800/30">
                     <td className="py-3 pr-4 font-mono">
                       {EXPLORER_URL ? (
                         <a
-                          href={`${EXPLORER_URL}/address/${node.address}`}
+                          href={`${EXPLORER_URL}/address/${node.owner}`}
                           target="_blank"
                           rel="noreferrer"
                           className="inline-flex items-center gap-1 text-zinc-200 hover:text-red-400"
                         >
-                          {shortAddr(node.address)}
+                          <span>
+                            #{node.nodeId} · {shortAddr(node.owner)}
+                          </span>
                           <ExternalLink className="h-3 w-3 text-zinc-500" />
                         </a>
                       ) : (
-                        <span className="text-zinc-200">{shortAddr(node.address)}</span>
+                        <span className="text-zinc-200">
+                          #{node.nodeId} · {shortAddr(node.owner)}
+                        </span>
                       )}
                     </td>
                     <td className="py-3 pr-4 text-zinc-300">{node.endpoint}</td>

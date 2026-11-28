@@ -44,6 +44,11 @@ async function main() {
   }
 
   const deployment = JSON.parse(fs.readFileSync(deploymentPath, "utf8"));
+  if (Number(deployment.schemaVersion) !== 2) {
+    throw new Error(
+      "The configured contracts use an incompatible node schema. Deploy the node-ID contracts before running the demo."
+    );
+  }
   const registryAbi = JSON.parse(
     fs.readFileSync(path.join(ROOT_DIR, "shared/abi/NodeRegistry.json"), "utf8")
   );

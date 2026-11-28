@@ -49,8 +49,14 @@
     "inputs": [
       {
         "indexed": true,
+        "internalType": "uint256",
+        "name": "nodeId",
+        "type": "uint256"
+      },
+      {
+        "indexed": true,
         "internalType": "address",
-        "name": "node",
+        "name": "owner",
         "type": "address"
       },
       {
@@ -80,9 +86,9 @@
     "inputs": [
       {
         "indexed": true,
-        "internalType": "address",
-        "name": "node",
-        "type": "address"
+        "internalType": "uint256",
+        "name": "nodeId",
+        "type": "uint256"
       },
       {
         "indexed": false,
@@ -105,8 +111,14 @@
     "inputs": [
       {
         "indexed": true,
+        "internalType": "uint256",
+        "name": "nodeId",
+        "type": "uint256"
+      },
+      {
+        "indexed": true,
         "internalType": "address",
-        "name": "node",
+        "name": "owner",
         "type": "address"
       },
       {
@@ -143,9 +155,9 @@
     "inputs": [
       {
         "indexed": true,
-        "internalType": "address",
-        "name": "node",
-        "type": "address"
+        "internalType": "uint256",
+        "name": "nodeId",
+        "type": "uint256"
       },
       {
         "indexed": false,
@@ -177,7 +189,13 @@
     "type": "function"
   },
   {
-    "inputs": [],
+    "inputs": [
+      {
+        "internalType": "uint256",
+        "name": "nodeId",
+        "type": "uint256"
+      }
+    ],
     "name": "addStake",
     "outputs": [],
     "stateMutability": "payable",
@@ -189,7 +207,7 @@
     "outputs": [
       {
         "internalType": "uint256",
-        "name": "",
+        "name": "count",
         "type": "uint256"
       }
     ],
@@ -201,9 +219,9 @@
     "name": "getActiveNodes",
     "outputs": [
       {
-        "internalType": "address[]",
+        "internalType": "uint256[]",
         "name": "",
-        "type": "address[]"
+        "type": "uint256[]"
       }
     ],
     "stateMutability": "view",
@@ -214,9 +232,9 @@
     "name": "getAllNodes",
     "outputs": [
       {
-        "internalType": "address[]",
+        "internalType": "uint256[]",
         "name": "",
-        "type": "address[]"
+        "type": "uint256[]"
       }
     ],
     "stateMutability": "view",
@@ -225,9 +243,9 @@
   {
     "inputs": [
       {
-        "internalType": "address",
-        "name": "node",
-        "type": "address"
+        "internalType": "uint256",
+        "name": "nodeId",
+        "type": "uint256"
       }
     ],
     "name": "getNode",
@@ -294,6 +312,25 @@
     "type": "function"
   },
   {
+    "inputs": [
+      {
+        "internalType": "address",
+        "name": "nodeOwner",
+        "type": "address"
+      }
+    ],
+    "name": "getNodeIdsByOwner",
+    "outputs": [
+      {
+        "internalType": "uint256[]",
+        "name": "",
+        "type": "uint256[]"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
     "inputs": [],
     "name": "jobMarket",
     "outputs": [
@@ -309,9 +346,9 @@
   {
     "inputs": [
       {
-        "internalType": "address",
-        "name": "node",
-        "type": "address"
+        "internalType": "uint256",
+        "name": "nodeId",
+        "type": "uint256"
       }
     ],
     "name": "lockNode",
@@ -320,19 +357,13 @@
     "type": "function"
   },
   {
-    "inputs": [
+    "inputs": [],
+    "name": "nextNodeId",
+    "outputs": [
       {
         "internalType": "uint256",
         "name": "",
         "type": "uint256"
-      }
-    ],
-    "name": "nodeList",
-    "outputs": [
-      {
-        "internalType": "address",
-        "name": "",
-        "type": "address"
       }
     ],
     "stateMutability": "view",
@@ -341,9 +372,9 @@
   {
     "inputs": [
       {
-        "internalType": "address",
+        "internalType": "uint256",
         "name": "",
-        "type": "address"
+        "type": "uint256"
       }
     ],
     "name": "nodes",
@@ -418,9 +449,9 @@
   {
     "inputs": [
       {
-        "internalType": "address",
-        "name": "node",
-        "type": "address"
+        "internalType": "uint256",
+        "name": "nodeId",
+        "type": "uint256"
       }
     ],
     "name": "recordCompletion",
@@ -442,7 +473,13 @@
       }
     ],
     "name": "registerNode",
-    "outputs": [],
+    "outputs": [
+      {
+        "internalType": "uint256",
+        "name": "nodeId",
+        "type": "uint256"
+      }
+    ],
     "stateMutability": "payable",
     "type": "function"
   },
@@ -469,9 +506,9 @@
   {
     "inputs": [
       {
-        "internalType": "address",
-        "name": "node",
-        "type": "address"
+        "internalType": "uint256",
+        "name": "nodeId",
+        "type": "uint256"
       },
       {
         "internalType": "uint256",
@@ -510,9 +547,9 @@
   {
     "inputs": [
       {
-        "internalType": "address",
-        "name": "node",
-        "type": "address"
+        "internalType": "uint256",
+        "name": "nodeId",
+        "type": "uint256"
       }
     ],
     "name": "unlockNode",
@@ -521,8 +558,14 @@
     "type": "function"
   },
   {
-    "inputs": [],
-    "name": "unregisterNode",
+    "inputs": [
+      {
+        "internalType": "uint256[]",
+        "name": "ids",
+        "type": "uint256[]"
+      }
+    ],
+    "name": "unregisterNodes",
     "outputs": [],
     "stateMutability": "nonpayable",
     "type": "function"

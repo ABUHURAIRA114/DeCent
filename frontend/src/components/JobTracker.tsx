@@ -50,6 +50,7 @@ interface OnChainJob {
 }
 
 interface CoordinatorResult {
+  nodeId: string;
   node: string;
   text: string;
   hash: string;
@@ -57,7 +58,7 @@ interface CoordinatorResult {
 }
 
 interface SlashBannerInfo {
-  node: string;
+  nodeId: string;
   amountAvax: string;
   txHash?: string;
 }
@@ -112,7 +113,7 @@ export function JobTracker({ selectedJobId, onSelectJobId, wallet }: Props) {
         createdAt: raw.createdAt,
         deadline: raw.deadline,
         status: Number(raw.status),
-        assigned: Array.from(raw.assigned),
+        assigned: Array.from(raw.assigned, (nodeId: bigint) => nodeId.toString()),
         assignedCount: Number(raw.assignedCount),
         resultHashes: Array.from(raw.resultHashes),
         submitted: Array.from(raw.submitted),
@@ -145,14 +146,14 @@ export function JobTracker({ selectedJobId, onSelectJobId, wallet }: Props) {
           (i) => parsedJob.resultHashes[i].toLowerCase() !== parsedJob.finalHash.toLowerCase()
         );
         if (oddIdx !== undefined) {
-          const oddNode = parsedJob.assigned[oddIdx];
+          const oddNodeId = parsedJob.assigned[oddIdx];
           let detectedAmount: string | null = null;
           let detectedTx: string | undefined;
           try {
             const latest = await readProvider.getBlockNumber();
             const fromBlock = Math.max(DEPLOYMENT.deployBlock || 0, latest - 1500);
             const events = await registry.queryFilter(
-              registry.filters.NodeSlashed(oddNode),
+              registry.filters.NodeSlashed(BigInt(oddNodeId)),
               fromBlock,
               latest
             );
@@ -165,7 +166,7 @@ export function JobTracker({ selectedJobId, onSelectJobId, wallet }: Props) {
             // Fallback below if event is outside RPC query window
           }
           setSlashInfo({
-            node: oddNode,
+            nodeId: oddNodeId,
             amountAvax: detectedAmount || "50% of stake",
             txHash: detectedTx
           });
@@ -213,7 +214,7 @@ export function JobTracker({ selectedJobId, onSelectJobId, wallet }: Props) {
   const resultByNode = useMemo(() => {
     const map = new Map<string, CoordinatorResult>();
     for (const r of results) {
-      map.set(r.node.toLowerCase(), r);
+      map.set(r.nodeId, r);
     }
     return map;
   }, [results]);
@@ -346,7 +347,7 @@ export function JobTracker({ selectedJobId, onSelectJobId, wallet }: Props) {
               <div>
                 <p className="font-semibold">Dispute detected - tiebreaker node assigned</p>
                 <p className="text-xs text-red-300/80">
-                  The first two nodes returned conflicting hashes. A 3rd independent node ({shortAddr(job.assigned[2])})
+                  The first two nodes returned conflicting hashes. A 3rd node (#{job.assigned[2]})
                   is resolving consensus.
                 </p>
               </div>
@@ -359,7 +360,7 @@ export function JobTracker({ selectedJobId, onSelectJobId, wallet }: Props) {
                 <ShieldAlert className="h-5 w-5 shrink-0 text-red-400" />
                 <div>
                   <p className="font-semibold">
-                    Node {shortAddr(slashInfo.node)} slashed {slashInfo.amountAvax} AVAX
+                    Node #{slashInfo.nodeId} slashed {slashInfo.amountAvax} AVAX
                   </p>
                   <p className="text-xs text-red-300/80">
                     Dishonest output rejected by 2-of-3 majority; slashed stake rewarded to honest nodes.
@@ -476,10 +477,10 @@ export function JobTracker({ selectedJobId, onSelectJobId, wallet }: Props) {
             </h3>
             <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
               {Array.from({ length: job.assignedCount }).map((_, idx) => {
-                const nodeAddr = job.assigned[idx];
+                const nodeId = job.assigned[idx];
                 const submitted = job.submitted[idx];
                 const onChainHash = job.resultHashes[idx];
-                const coordRes = resultByNode.get(nodeAddr.toLowerCase());
+                const coordRes = resultByNode.get(nodeId);
                 const browserHashMatchesOnChain =
                   coordRes && submitted
                     ? hashText(coordRes.text).toLowerCase() === onChainHash.toLowerCase()
@@ -496,7 +497,7 @@ export function JobTracker({ selectedJobId, onSelectJobId, wallet }: Props) {
 
                 return (
                   <div
-                    key={`${nodeAddr}-${idx}`}
+                    key={`${nodeId}-${idx}`}
                     className={`rounded-xl border p-4 ${
                       agreedWithFinal
                         ? "border-red-500/40 bg-red-950/20"
@@ -506,22 +507,10 @@ export function JobTracker({ selectedJobId, onSelectJobId, wallet }: Props) {
                     }`}
                   >
                     <div className="mb-2 flex items-center justify-between">
-                      {EXPLORER_URL ? (
-                        <a
-                          href={`${EXPLORER_URL}/address/${nodeAddr}`}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="font-mono text-xs font-semibold text-zinc-200 hover:text-red-400"
-                        >
-                          {idx === 2 ? "Tiebreaker: " : `Node ${idx + 1}: `}
-                          {shortAddr(nodeAddr)}
-                        </a>
-                      ) : (
-                        <span className="font-mono text-xs font-semibold text-zinc-200">
-                          {idx === 2 ? "Tiebreaker: " : `Node ${idx + 1}: `}
-                          {shortAddr(nodeAddr)}
-                        </span>
-                      )}
+                      <span className="font-mono text-xs font-semibold text-zinc-200">
+                        {idx === 2 ? "Tiebreaker: " : `Node ${idx + 1}: `}
+                        #{nodeId}
+                      </span>
                       {agreedWithFinal ? (
                         <CheckCircle2 className="h-4 w-4 text-red-400" />
                       ) : disagreedWithFinal ? (
@@ -539,6 +528,9 @@ export function JobTracker({ selectedJobId, onSelectJobId, wallet }: Props) {
                       </div>
                       {coordRes && (
                         <div className="pt-1">
+                          <p className="mb-1 font-mono text-zinc-500">
+                            Owner: {shortAddr(coordRes.node)}
+                          </p>
                           <span
                             className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-medium ${
                               browserHashMatchesOnChain

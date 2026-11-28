@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Contract, parseEther } from "ethers";
+import type { Log } from "ethers";
 import { AlertCircle, CheckCircle2, ExternalLink, Loader2, Server, Trash2 } from "lucide-react";
 import {
   DEFAULT_MODEL,
@@ -28,9 +29,11 @@ export function BecomeNode({ wallet, nodes, onUpdated }: Props) {
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const currentNode = wallet.account
-    ? nodes.find((n) => n.address.toLowerCase() === wallet.account!.toLowerCase())
-    : undefined;
+  const myNodes = wallet.account
+    ? nodes.filter((node) => node.owner.toLowerCase() === wallet.account!.toLowerCase())
+    : [];
+  const activeNodes = myNodes.filter((node) => node.active);
+  const hasActiveJobs = activeNodes.some((node) => node.activeJobs > 0);
 
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -59,8 +62,24 @@ export function BecomeNode({ wallet, nodes, onUpdated }: Props) {
       });
       setTxHash(tx.hash);
       setStatus("Registration submitted. Waiting for confirmation...");
-      await tx.wait();
-      setStatus("Node registered and active on-chain!");
+      const receipt = await tx.wait();
+      let nodeId: string | null = null;
+      const logs: Log[] = receipt?.logs ?? [];
+      for (const log of logs) {
+        try {
+          const parsed = registry.interface.parseLog(log);
+          if (parsed?.name === "NodeRegistered") {
+            nodeId = parsed.args.nodeId.toString();
+            break;
+          }
+        } catch {
+          // Ignore logs emitted by other contracts.
+        }
+      }
+      if (!nodeId) {
+        throw new Error("Registration confirmed, but its node ID was not found. Refresh the node list.");
+      }
+      setStatus(`Node #${nodeId} registered and active on-chain!`);
       await wallet.refreshBalance();
       onUpdated();
     } catch (err) {
@@ -70,7 +89,7 @@ export function BecomeNode({ wallet, nodes, onUpdated }: Props) {
     }
   };
 
-  const handleUnregister = async () => {
+  const handleUnregisterAll = async () => {
     setError(null);
     setStatus(null);
     setTxHash(null);
@@ -79,15 +98,30 @@ export function BecomeNode({ wallet, nodes, onUpdated }: Props) {
       setError("Connect your wallet to the selected network first.");
       return;
     }
+    if (activeNodes.length === 0) {
+      setError("This wallet has no active nodes to unregister.");
+      return;
+    }
+    if (hasActiveJobs) {
+      setError("Wait until all your nodes have finished their active jobs before unregistering.");
+      return;
+    }
+    const totalStake = activeNodes.reduce((sum, node) => sum + node.stake, 0n);
+    if (!window.confirm(
+      `Unregister ${activeNodes.length} active node(s) and return ${formatAvax(totalStake)} AVAX stake to this wallet?`
+    )) {
+      return;
+    }
 
     setBusy(true);
     try {
       const registry = new Contract(DEPLOYMENT.nodeRegistry, NODE_REGISTRY_ABI, wallet.signer);
-      const tx = await registry.unregisterNode();
+      const nodeIds = activeNodes.map((node) => BigInt(node.nodeId));
+      const tx = await registry.unregisterNodes(nodeIds);
       setTxHash(tx.hash);
-      setStatus("Unregistering node and returning stake...");
+      setStatus(`Unregistering ${nodeIds.length} node(s) and returning stake...`);
       await tx.wait();
-      setStatus("Node unregistered and stake refunded!");
+      setStatus(`${nodeIds.length} node(s) unregistered and stake refunded!`);
       await wallet.refreshBalance();
       onUpdated();
     } catch (err) {
@@ -107,6 +141,10 @@ export function BecomeNode({ wallet, nodes, onUpdated }: Props) {
         <p className="mb-5 text-xs text-zinc-400">
           Stake at least 0.01 AVAX to join the DeCent worker pool. Honest inference earns job
           bounties and slash rewards; dishonest results forfeit 50% of your stake.
+        </p>
+        <p className="mb-5 text-xs text-amber-300">
+          Multiple node IDs owned by one wallet count as separate votes, but do not provide
+          independent operator consensus.
         </p>
 
         <form onSubmit={handleRegister} className="space-y-4">
@@ -153,63 +191,57 @@ export function BecomeNode({ wallet, nodes, onUpdated }: Props) {
 
           <button
             type="submit"
-            disabled={busy || Boolean(currentNode?.active)}
+            disabled={busy}
             className="flex w-full items-center justify-center gap-2 rounded-xl bg-red-500 px-5 py-2.5 text-sm font-semibold text-zinc-950 hover:bg-red-400 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-            <span>{currentNode?.active ? "Wallet Already Active" : "Register Node"}</span>
+            <span>Register Another Node</span>
           </button>
         </form>
       </div>
 
       <div className="rounded-2xl border border-zinc-800 bg-zinc-800 p-6 ">
-        <h3 className="mb-3 text-lg font-semibold text-white">Your Node Status</h3>
+        <div className="mb-3 flex items-center justify-between gap-3">
+          <h3 className="text-lg font-semibold text-white">Your Nodes ({myNodes.length})</h3>
+          <button
+            type="button"
+            onClick={handleUnregisterAll}
+            disabled={busy || activeNodes.length === 0 || hasActiveJobs}
+            className="inline-flex items-center gap-2 rounded-xl border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs font-semibold text-red-200 hover:bg-red-500/20 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <Trash2 className="h-4 w-4" />
+            {hasActiveJobs ? "Nodes have active jobs" : "Unregister All & Withdraw"}
+          </button>
+        </div>
         {!wallet.account ? (
           <p className="text-sm text-zinc-400">Connect your wallet to inspect or manage your node.</p>
-        ) : !currentNode ? (
+        ) : myNodes.length === 0 ? (
           <p className="text-sm text-zinc-400">
-            This wallet is not registered in NodeRegistry yet.
+            This wallet has no registrations yet. You can register multiple nodes from this wallet.
           </p>
         ) : (
-          <div className="space-y-4">
-            <div className="grid grid-cols-2 gap-3 text-xs">
-              <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-3">
-                <span className="text-zinc-400">Status</span>
-                <p className="mt-1 font-semibold text-red-300">
-                  {currentNode.active ? "Active" : "Inactive"}
-                </p>
-              </div>
-              <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-3">
-                <span className="text-zinc-400">Current Stake</span>
-                <p className="mt-1 font-mono font-semibold text-white">
-                  {formatAvax(currentNode.stake)} AVAX
-                </p>
-              </div>
-              <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-3">
-                <span className="text-zinc-400">Jobs Completed</span>
-                <p className="mt-1 font-mono font-semibold text-white">{currentNode.jobsCompleted}</p>
-              </div>
-              <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-3">
-                <span className="text-zinc-400">Active Jobs</span>
-                <p className="mt-1 font-mono font-semibold text-white">{currentNode.activeJobs}</p>
-              </div>
-            </div>
-
-            {currentNode.active && (
-              <button
-                type="button"
-                onClick={handleUnregister}
-                disabled={busy || currentNode.activeJobs > 0}
-                className="flex w-full items-center justify-center gap-2 rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-2.5 text-sm font-semibold text-red-200 hover:bg-red-500/20 disabled:opacity-50"
+          <div className="max-h-80 space-y-2 overflow-y-auto">
+            {myNodes.map((node) => (
+              <div
+                key={node.nodeId}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-800 bg-zinc-900 p-3 text-xs"
               >
-                <Trash2 className="h-4 w-4" />
-                <span>
-                  {currentNode.activeJobs > 0
-                    ? "Cannot unregister with active jobs"
-                    : "Unregister & Withdraw Full Stake"}
-                </span>
-              </button>
-            )}
+                <div>
+                  <p className="font-semibold text-white">
+                    Node #{node.nodeId} · {node.endpoint}
+                  </p>
+                  <p className="mt-1 font-mono text-zinc-400">{node.model}</p>
+                </div>
+                <div className="text-right">
+                  <p className={node.active ? "text-red-300" : "text-zinc-500"}>
+                    {node.active ? "Active" : "Inactive"}
+                  </p>
+                  <p className="mt-1 font-mono text-zinc-300">
+                    {formatAvax(node.stake)} AVAX · {node.activeJobs} active job(s)
+                  </p>
+                </div>
+              </div>
+            ))}
           </div>
         )}
 
