@@ -6,7 +6,7 @@ import JobMarketAbi from "@shared/abi/JobMarket.json";
 
 export const LOCAL_MODE = import.meta.env.MODE === "hardhat";
 export const CHAIN_ID = LOCAL_MODE ? 31337 : 43113;
-export const CHAIN_HEX = LOCAL_MODE ? "0x7a69" : "0xa86a";
+export const CHAIN_HEX = LOCAL_MODE ? "0x7a69" : "0xa869";
 export const CHAIN_NAME = LOCAL_MODE ? "Local Hardhat" : "Avalanche Fuji C-Chain";
 export const NETWORK_LABEL = LOCAL_MODE ? "Local" : "Fuji Testnet";
 export const RPC_URL = LOCAL_MODE

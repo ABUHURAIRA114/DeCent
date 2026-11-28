@@ -32,6 +32,7 @@
     "frontend": "npm --workspace=frontend run dev",
     "frontend:local": "npm --workspace=frontend run dev -- --mode hardhat",
     "build:frontend": "npm --workspace=frontend run build",
+    "serve:frontend": "node frontend/serve.js",
     "dev:all": "concurrently -n coord,node1,node2,node3,web -c blue,green,cyan,yellow,magenta \"npm run coordinator\" \"npm run node1\" \"npm run node2\" \"npm run node3\" \"npm run frontend\"",
     "dev:all:local": "concurrently -n coord,node1,node2,node3,web -c blue,green,cyan,yellow,magenta \"npm run coordinator:local\" \"npm run node1:local\" \"npm run node2:local\" \"npm run node3:local\" \"npm run frontend:local\"",
     "dev:all:malicious": "concurrently -n coord,node1,node2,node3,web -c blue,green,cyan,red,magenta \"npm run coordinator\" \"npm run node1\" \"npm run node2\" \"npm run node3:malicious\" \"npm run frontend\"",

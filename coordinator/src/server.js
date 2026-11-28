@@ -71,6 +71,9 @@ function saveData(nextPrompts = prompts, nextResults = results) {
 
 async function initializeStore() {
   if (!storePool) {
+    if (process.env.VERCEL) {
+      throw new Error("DATABASE_URL is required for Vercel deployments.");
+    }
     loadData();
     console.log(`[store] Using JSON file ${DATA_FILE}`);
     return;
@@ -172,6 +175,23 @@ app.use((req, res, next) => {
     console.log(`[${new Date().toISOString()}] ${req.method} ${req.originalUrl} -> ${res.statusCode} (${ms}ms)`);
   });
   next();
+});
+
+const storeReady = initializeStore().then(
+  () => null,
+  (err) => {
+    console.error("[store] Initialization failed:", err.message);
+    return err;
+  }
+);
+app.use((req, res, next) => {
+  storeReady
+    .then((err) => {
+      if (err) {
+        return res.status(503).json({ error: "Coordinator storage is unavailable" });
+      }
+      return next();
+    });
 });
 
 app.get("/health", async (_req, res) => {
@@ -348,15 +368,19 @@ app.get("/nodes", async (_req, res) => {
   }
 });
 
-async function startServer() {
-  await initializeStore();
-  app.listen(PORT, () => {
-    console.log(`VeriCompute Coordinator listening on http://localhost:${PORT}`);
-    console.log(`Connected RPC: ${RPC_URL}`);
-  });
-}
+export default app;
 
-startServer().catch((err) => {
-  console.error("[startup] Failed to initialize coordinator storage:", err);
-  process.exit(1);
-});
+if (!process.env.VERCEL) {
+  storeReady
+    .then((err) => {
+      if (err) {
+        console.error("[startup] Failed to initialize coordinator storage:", err);
+        process.exit(1);
+        return;
+      }
+      app.listen(PORT, () => {
+        console.log(`VeriCompute Coordinator listening on http://localhost:${PORT}`);
+        console.log(`Connected RPC: ${RPC_URL}`);
+      });
+    });
+}

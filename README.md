@@ -234,7 +234,9 @@ Local deployments are written to `shared/deployments/local.json`; the Fuji deplo
 
 The coordinator uses PostgreSQL when `DATABASE_URL` is set and creates its tables automatically. Without it, the coordinator stores prompts and results in a local JSON file. That local-file mode is suitable for development, but Render's free web-service filesystem is ephemeral and can lose the file after a restart or spin-down.
 
-For a free Render deployment, create a PostgreSQL database with a provider such as Neon and set its connection string as the coordinator service's `DATABASE_URL` environment variable. Keep this value private; do not use a `VITE_` variable. The coordinator's `/health` response reports `"storage":"postgres"` when it is using the database.
+For Railway, deploy the frontend and coordinator as separate services from the repository root so both can access the shared workspace. Configure the frontend with build command `npm install && npm run build:frontend` and start command `npm run serve:frontend`. Set `VITE_COORDINATOR_URL`, `VITE_FUJI_RPC_URL`, and `VITE_DEFAULT_MODEL` on the frontend service; these `VITE_` values are public browser settings.
+
+Configure the coordinator service with build command `npm install` and start command `npm run coordinator`. Add a Railway PostgreSQL service and set the coordinator's private `DATABASE_URL` to its database connection string, along with `FUJI_RPC_URL`. Railway supplies `PORT`. The coordinator's `/health` response reports `"storage":"postgres"` when it is using the database. Keep wallet private keys off both services.
 
 ## Known Limitations
 
