@@ -105,7 +105,7 @@ export function BecomeNode({ wallet, nodes, onUpdated }: Props) {
           <h2 className="text-lg font-semibold text-white">Register as a Compute Node</h2>
         </div>
         <p className="mb-5 text-xs text-zinc-400">
-          Stake at least 0.01 AVAX to join the VeriCompute worker pool. Honest inference earns job
+          Stake at least 0.01 AVAX to join the DeCent worker pool. Honest inference earns job
           bounties and slash rewards; dishonest results forfeit 50% of your stake.
         </p>
 

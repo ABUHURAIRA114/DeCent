@@ -100,7 +100,7 @@ export default function App() {
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h1 className="text-base font-bold tracking-tight text-white">VeriCompute</h1>
+                <h1 className="text-base font-bold tracking-tight text-white">DeCent</h1>
                 <span className="rounded-full border border-red-500/30 bg-red-500/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-red-300">
                   {NETWORK_LABEL}
                 </span>
@@ -209,7 +209,7 @@ export default function App() {
       </main>
 
       <footer className="mx-auto mt-12 max-w-6xl border-t border-zinc-700 px-4 py-6 text-center text-[11px] text-zinc-500">
-        VeriCompute • {CHAIN_NAME} (Chain ID {CHAIN_ID}) •{" "}
+        DeCent • {CHAIN_NAME} (Chain ID {CHAIN_ID}) •{" "}
         {isContractsDeployed ? (
           <>
             {EXPLORER_URL ? (

@@ -71,5 +71,5 @@ const server = http.createServer((req, res) => {
 });
 
 server.listen(PORT, "0.0.0.0", () => {
-  console.log(`VeriCompute frontend listening on port ${PORT}`);
+  console.log(`DeCent frontend listening on port ${PORT}`);
 });

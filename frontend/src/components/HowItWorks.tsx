@@ -36,7 +36,7 @@ export function HowItWorks() {
       <div className="mb-4 flex items-center justify-between">
         <div>
           <h2 className="text-sm font-semibold uppercase tracking-wider text-red-400">
-            How VeriCompute Works
+            How DeCent Works
           </h2>
           <p className="text-xs text-zinc-400">
             Trustless AI inference verified on {CHAIN_NAME} via economic stake & redundant consensus
