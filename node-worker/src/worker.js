@@ -117,7 +117,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 function loadState(currentBlock, deploymentBlock) {
   const firstReplayBlock = Math.max(
     Math.max(0, Number(deploymentBlock || 0) - 1),
-    currentBlock - 1500
+    currentBlock - 99
   );
   try {
     if (fs.existsSync(STATE_FILE)) {
@@ -125,7 +125,7 @@ function loadState(currentBlock, deploymentBlock) {
       return {
         lastProcessedBlock:
           typeof parsed.lastProcessedBlock === "number"
-            ? Math.min(parsed.lastProcessedBlock, firstReplayBlock)
+            ? Math.max(parsed.lastProcessedBlock, firstReplayBlock)
             : firstReplayBlock,
         processedJobs: new Set((parsed.processedJobs || []).map(String))
       };
@@ -337,16 +337,17 @@ async function main() {
   log("cyan", `Polling JobAssigned events every 3s from block ${state.lastProcessedBlock}...`);
 
   const filter = market.filters.JobAssigned(null, null, wallet.address);
+  let consecutivePollingErrors = 0;
 
   while (true) {
     try {
       const latestBlock = await provider.getBlockNumber();
       if (latestBlock > state.lastProcessedBlock) {
         const fromBlock = state.lastProcessedBlock + 1;
-        // Fuji RPC limits queryFilter block span (typically <= 2048 blocks)
+        // Fuji RPC providers may limit eth_getLogs to a 100-block span.
         let cursor = fromBlock;
         while (cursor <= latestBlock) {
-          const toBlock = Math.min(cursor + 1000, latestBlock);
+          const toBlock = Math.min(cursor + 99, latestBlock);
           const events = await market.queryFilter(filter, cursor, toBlock);
           for (const ev of events) {
             const nodeId = ev.args.nodeId.toString();
@@ -359,10 +360,16 @@ async function main() {
           cursor = toBlock + 1;
         }
       }
+      consecutivePollingErrors = 0;
     } catch (err) {
       log("red", `Polling error: ${err.message}`);
+      consecutivePollingErrors += 1;
     }
-    await sleep(3000);
+    const retryDelay = Math.min(
+      30000,
+      3000 * 2 ** Math.min(Math.max(consecutivePollingErrors - 1, 0), 4)
+    );
+    await sleep(retryDelay);
   }
 }
 
