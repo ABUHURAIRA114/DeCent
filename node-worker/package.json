@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "start": "node src/worker.js",
+    "start": "node init && node src/worker.js",
     "nodes": "node src/worker.js --env=.env.nodes",
     "node1": "node src/worker.js --env=.env.node1",
     "node2": "node src/worker.js --env=.env.node2",
