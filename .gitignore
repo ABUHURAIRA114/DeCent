@@ -1,6 +1,4 @@
 node_modules/
-.env
-.env.*
 !.env.example
 !node-worker/.env.node*.example
 coordinator/data.json
@@ -12,3 +10,4 @@ contracts/typechain-types/
 frontend/dist/
 .DS_Store
 Thumbs.db
+config.bat

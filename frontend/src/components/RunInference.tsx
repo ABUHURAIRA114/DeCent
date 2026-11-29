@@ -81,10 +81,16 @@ export function RunInference({ wallet, activeNodeCount, registeredModels, onJobC
 
       const promptHash = hashText(prompt);
       const market = new Contract(DEPLOYMENT.jobMarket, JOB_MARKET_ABI, wallet.signer);
+      const jobPayment = parseEther(payment);
 
-      setStatusMsg("Confirming createJob transaction in wallet...");
+      setStatusMsg("Estimating gas and confirming createJob transaction in wallet...");
+      const estimatedGas = await market.createJob.estimateGas(promptHash, selectedModel, {
+        value: jobPayment
+      });
+      const gasLimit = (estimatedGas * 125n) / 100n + 10000n;
       const tx = await market.createJob(promptHash, selectedModel, {
-        value: parseEther(payment)
+        value: jobPayment,
+        gasLimit
       });
       setTxHash(tx.hash);
       setStatusMsg(`Waiting for ${CHAIN_NAME} confirmation...`);
