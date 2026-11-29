@@ -4,8 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "start": "node src/server.js",
-    "start:local": "node src/server.js --local"
+    "start": "node init && node src/server.js",
+    "start:local": "node init && node src/server.js --local"
   },
   "dependencies": {
     "@vericompute/shared": "*",
